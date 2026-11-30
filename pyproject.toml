@@ -1,13 +1,14 @@
 [project]
 name = "rust-shot"
 version = "0.1.0"
-description = "Add your description here"
+description = "rust_shot tests venv"
 readme = "README.md"
-authors = [
-    { name = "i314q159", email = "i314q159@outlook.com" }
-]
+authors = [{ name = "i314q159", email = "i314q159@outlook.com" }]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "pillow>=11.0",
+    "pywinauto>=0.6.9",
+]
 
 [project.scripts]
 rust-shot = "rust_shot:main"

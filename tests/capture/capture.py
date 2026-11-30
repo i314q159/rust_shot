@@ -12,16 +12,7 @@ import smoke_lib as lib
 
 def open_overlay(exe, *flags) -> int | None:
     lib.start(exe, *flags)
-    deadline = time.time() + 8.0
-    while time.time() < deadline:
-        for hwnd, title, rect in probe.windows():
-            if "RustShot Overlay" not in title or rect[2] - rect[0] < 100:
-                continue
-            if lib.onscreen(hwnd) and not lib.cloaked(hwnd):
-                time.sleep(0.15)
-                return hwnd
-        time.sleep(0.05)
-    window = lib.wait_window("RustShot Overlay")
+    window = lib.wait_overlay()
     return window[0] if window else None
 
 
@@ -88,6 +79,30 @@ def cancel() -> bool:
     return lib.report("esc cancels without saving", closed and not files, f"png={len(files)} closed={closed}")
 
 
+def reentry() -> bool:
+    lib.clean_saved()
+    exe = lib.stage(lib.default_config())
+    mark = lib.mark_log()
+    if open_overlay(exe, "--capture") is None:
+        return lib.report("capture hotkeys ignored while overlay is open", False, "overlay did not open")
+    time.sleep(0.5)
+    probe.key("F1")
+    time.sleep(0.3)
+    probe.key("F2")
+    time.sleep(0.3)
+    lines = lib.log_since(mark)
+    ignored = sum("capture already in progress" in line for line in lines)
+    captures = sum("session ready in" in line for line in lines)
+    overlays = [w for w in probe.windows() if "RustShot Overlay" in w[1]]
+    lib.stop_apps()
+    ok = ignored >= 2 and captures == 1 and len(overlays) == 1
+    return lib.report(
+        "capture hotkeys ignored while overlay is open",
+        ok,
+        f"ignored={ignored} captures={captures} overlays={len(overlays)}",
+    )
+
+
 def annotate() -> bool:
     lib.clean_saved()
     plain = lib.stage(lib.default_config())
@@ -120,10 +135,10 @@ def annotate() -> bool:
 
 
 def main(argv: list[str]) -> int:
-    cases = {"region": region, "full": full, "cancel": cancel, "annotate": annotate}
+    cases = {"region": region, "full": full, "cancel": cancel, "annotate": annotate, "reentry": reentry}
     if not argv:
         print(" | ".join(cases))
-        return lib.finish([region(), full(), cancel(), annotate()])
+        return lib.finish([region(), full(), cancel(), annotate(), reentry()])
     return lib.finish([cases[argv[0]]()])
 
 

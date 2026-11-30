@@ -14,9 +14,12 @@ def tray_start() -> bool:
     mark = lib.mark_log()
     lib.start(exe, "--tray")
     started = lib.wait_log("started in tray", mark, 10)
-    visible = [w for w in probe.windows() if "RustShot" in w[1] and w[2][0] > -10000]
+    # 面板停到托盘后用 DWM cloak 隐藏：窗口仍在原位、IsWindowVisible 仍为真，
+    # 但被 cloak 后用户看不见，所以判据是 cloaked 而不是移到屏幕外。
+    panels = [w for w in probe.windows() if "RustShot" in w[1]]
+    hidden = bool(panels) and all(lib.cloaked(w[0]) for w in panels)
     lib.stop_apps()
-    return lib.report("tray start stays hidden", started and not visible, f"windows={len(visible)}")
+    return lib.report("tray start stays hidden", started and hidden, f"windows={len(panels)} hidden={hidden}")
 
 
 def forward_show_panel() -> bool:
@@ -44,9 +47,10 @@ def panel_close_hides() -> bool:
     lib.close_window(window[0])
     hidden = lib.wait_log("panel close -> hidden to tray", mark, 6)
     time.sleep(1.2)
-    gone = not lib.onscreen(window[0])
+    # 隐藏方式是 DWM cloak，窗口没有离开屏幕，所以看它是否被 cloak。
+    gone = lib.cloaked(window[0])
     lib.stop_apps()
-    return lib.report("panel close hides to tray", hidden and gone)
+    return lib.report("panel close hides to tray", hidden and gone, f"log={hidden} cloaked={gone}")
 
 
 def main(argv: list[str]) -> int:

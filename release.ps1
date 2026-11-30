@@ -70,7 +70,7 @@ try {
     }
     Invoke-Git @('remote', 'get-url', $Remote) | Out-Null
 
-    $branch = (& git rev-parse --abbrev-ref HEAD).Trim()
+    $branch = ((& git rev-parse --abbrev-ref HEAD) | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) {
         throw 'git rev-parse 失败'
     }
@@ -122,14 +122,16 @@ try {
         Write-Warning "工作区有未提交的改动，它们不会进入 $tag：`n$list"
     }
 
-    if ((& git tag --list $tag).Trim()) {
+    # git tag --list 查不到标签时不输出任何内容，直接 .Trim() 会对 $null 报错。
+    $existingTag = ((& git tag --list $tag) | Out-String).Trim()
+    if ($existingTag) {
         throw "标签 $tag 已存在，先确认版本号或删除旧标签"
     }
 
     Write-Step "版本 $oldVersion -> $newVersion，标签 $tag，分支 $branch -> $Remote"
 
     if ($DryRun) {
-        Write-Step '[dry-run] Cargo.toml：version = "' + $oldVersion + '" -> "' + $newVersion + '"'
+        Write-Step "[dry-run] Cargo.toml：version = `"$oldVersion`" -> `"$newVersion`""
         if (Test-Path -LiteralPath $lockPath) {
             Write-Step "[dry-run] Cargo.lock：rust_shot $oldVersion -> $newVersion"
         }
@@ -163,7 +165,9 @@ try {
         if (-not $lockEntry.IsMatch($lock)) {
             throw 'Cargo.lock 里找不到 rust_shot 的版本记录'
         }
-        $lock = $lockEntry.Replace($lock, ('$1' + $newVersion + '$2'), 1)
+        # 替换串里的 $1 紧跟版本号会组成 "$10" 这种两位数，.NET 会当成第 10 组
+        # （不存在）而原样输出，把整个 [[package]] 段写坏。用 ${1} / ${2} 明确分组。
+        $lock = $lockEntry.Replace($lock, ('${1}' + $newVersion + '${2}'), 1)
         Set-Content -LiteralPath $lockPath -Value $lock -NoNewline -Encoding utf8
     }
 

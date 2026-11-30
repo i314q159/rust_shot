@@ -7,7 +7,6 @@ tests/
 ├── probe.py          合成输入与截图原语（一次一条命令）
 ├── smoke_lib.py      启动 / 环境 / 日志 / 断言等共用工具
 ├── checks.py         逐场景手工校验，需要人眼看截图
-├── requirements.txt  pillow、pywinauto
 ├── app/app.py        src/app
 ├── app/files.py          src/app/files.rs
 ├── capture/capture.py    src/capture
@@ -26,12 +25,13 @@ tests/
 
 ## 依赖
 
+依赖声明在项目根目录的 `pyproject.toml`，由 [uv](https://docs.astral.sh/uv/) 管理；锁文件 `uv.lock` 入库，Python 版本由 `.python-version` 固定（3.14）。测试脚本直接在仓库根目录用 `uv run` 执行即可。
+
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r tests\requirements.txt
+uv run python tests\capture\capture.py
 ```
 
-需要代理时加 `--proxy http://127.0.0.1:12334`。
+`uv run` 会在需要时自动创建 `.venv` 并按 `uv.lock` 同步依赖，不需要手动建虚拟环境或 `pip install`。要单独同步环境可以用 `uv sync`；更新依赖版本时改 `pyproject.toml` 后跑 `uv lock`。需要代理时设置 `HTTPS_PROXY`，例如 `$env:HTTPS_PROXY = "http://127.0.0.1:12334"`。
 
 | 包 | 用途 |
 | --- | --- |
@@ -66,31 +66,31 @@ python -m venv .venv
 | `ui/tray.py` | 托盘进程、无面板、托盘图标注册（`[tray_icon_app]`）；`menu x y` 手动右键验证菜单 |
 
 ```powershell
-python tests\app\app.py
-python tests\app\files.py
-python tests\capture\capture.py
-python tests\capture\overlay.py
-python tests\config\config.py
-python tests\config\i18n.py
-python tests\platform\platform.py
-python tests\theme\theme.py
-python tests\update\update.py
-python tests\ui\panel.py
-python tests\ui\dialogs.py
-python tests\ui\tray.py smoke
+uv run python tests\app\app.py
+uv run python tests\app\files.py
+uv run python tests\capture\capture.py
+uv run python tests\capture\overlay.py
+uv run python tests\config\config.py
+uv run python tests\config\i18n.py
+uv run python tests\platform\platform.py
+uv run python tests\theme\theme.py
+uv run python tests\update\update.py
+uv run python tests\ui\panel.py
+uv run python tests\ui\dialogs.py
+uv run python tests\ui\tray.py smoke
 ```
 
-不带参数跑该脚本的全部用例；带参数只跑单个，例如 `python tests\capture\capture.py region`、`python tests\update\update.py online`。
+不带参数跑该脚本的全部用例；带参数只跑单个，例如 `uv run python tests\capture\capture.py region`、`uv run python tests\update\update.py online`。
 
 退出码 0 全通过，1 有失败；每个用例打印 `PASS` / `FAIL`。
 
 ## 手动原语
 
 ```powershell
-python tests\probe.py shot out.png
-python tests\probe.py drag 300 200 800 600
-python tests\probe.py key CTRL+Z
-python tests\probe.py wins
+uv run python tests\probe.py shot out.png
+uv run python tests\probe.py drag 300 200 800 600
+uv run python tests\probe.py key CTRL+Z
+uv run python tests\probe.py wins
 ```
 
 ## 已知限制

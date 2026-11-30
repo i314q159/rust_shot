@@ -130,6 +130,24 @@ def window_rect(hwnd: int) -> tuple[int, int, int, int]:
     return rect.left, rect.top, rect.right, rect.bottom
 
 
+def wait_overlay(timeout: float = 8.0, min_width: int = 100) -> tuple[int, str, tuple[int, int, int, int]] | None:
+    """等覆盖层真正进入可交互状态。
+
+    覆盖层先以隐藏状态创建、首帧绘制完才显示，所以只等窗口存在会拿到
+    还没显示出来的覆盖层，随后的拖拽会落空，选区尺寸随之跑偏。
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for hwnd, title, rect in probe.windows():
+            if "RustShot Overlay" not in title or rect[2] - rect[0] < min_width:
+                continue
+            if onscreen(hwnd) and not cloaked(hwnd):
+                time.sleep(0.15)
+                return hwnd, title, rect
+        time.sleep(0.05)
+    return None
+
+
 def onscreen(hwnd: int) -> bool:
     rect = window_rect(hwnd)
     return user32.IsWindowVisible(hwnd) and rect[0] > -10000 and rect[2] > rect[0]

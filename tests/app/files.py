@@ -14,7 +14,8 @@ def copy_without_save() -> bool:
     lib.clean_saved()
     exe = lib.stage(lib.default_config(auto_save="false"))
     lib.start(exe, "--capture")
-    if lib.wait_window("RustShot Overlay") is None:
+    # 覆盖层先隐藏创建、首帧后才显示；不等它真正可见就拖拽，选区会跑偏。
+    if lib.wait_overlay() is None:
         lib.stop_apps()
         return lib.report("copy keeps no png when auto_save is off", False, "no overlay")
     probe.drag(*REGION)
@@ -43,7 +44,7 @@ def auto_save_writes() -> bool:
     lib.clean_saved()
     exe = lib.stage(lib.default_config(auto_save="true"))
     lib.start(exe, "--capture")
-    if lib.wait_window("RustShot Overlay") is None:
+    if lib.wait_overlay() is None:
         lib.stop_apps()
         return lib.report("auto_save writes the png", False, "no overlay")
     probe.drag(*REGION)

@@ -18,7 +18,8 @@ def run(steps: list[tuple[str, object]]) -> bytes | None:
     lib.clean_saved()
     exe = lib.stage(lib.default_config())
     lib.start(exe, "--capture")
-    if lib.wait_window("RustShot Overlay") is None:
+    # 覆盖层先隐藏创建、首帧后才显示；不等它真正可见就拖拽，选区尺寸会跑偏。
+    if lib.wait_overlay() is None:
         lib.stop_apps()
         return None
     probe.drag(*REGION)
@@ -110,7 +111,7 @@ def text() -> bool:
     lib.clean_saved()
     exe = lib.stage(lib.default_config())
     lib.start(exe, "--capture")
-    if lib.wait_window("RustShot Overlay") is None:
+    if lib.wait_overlay() is None:
         lib.stop_apps()
         return lib.report("text editor opens and esc drops it", False, "no overlay")
     probe.drag(*REGION)
