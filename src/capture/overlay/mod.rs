@@ -76,7 +76,9 @@ pub enum Export {
 
 pub struct Outcome {
     pub action: Export,
-    pub image: image::RgbaImage,
+    pub frame: Arc<Frame>,
+    pub rect: PhysRect,
+    pub shapes: Vec<Shape>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,9 +93,13 @@ enum Drag {
 pub struct Session {
     pub frame: Arc<Frame>,
     pub monitor: PhysRect,
+    pub scale: f32,
 
     title: String,
     tex: Option<egui::TextureHandle>,
+    pub stage: u8,
+    painted: bool,
+    created: std::time::Instant,
 
     sel: Option<egui::Rect>,
     anchor: Option<egui::Pos2>,
@@ -114,8 +120,9 @@ pub struct Session {
 
     repick: bool,
 
-    toolbar_w: f32,
     toolbar_h: f32,
+    toolbar_above: bool,
+
     pub outcome: Option<Outcome>,
     pub cancelled: bool,
 }
@@ -156,6 +163,7 @@ fn hit_handle(sel: egui::Rect, p: egui::Pos2, tol: f32) -> Option<usize> {
 
 impl Session {
     pub fn new(
+        ctx: &egui::Context,
         frame: Arc<Frame>,
         monitor: PhysRect,
         title: String,
@@ -183,11 +191,21 @@ impl Session {
         let full_sel = full_frame.then(|| {
             egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(frame.w as f32, frame.h as f32))
         });
+        let tex = Some(ctx.load_texture(
+            format!("rustshot_frozen_{title}"),
+            frame.to_color_image(),
+            egui::TextureOptions::NEAREST,
+        ));
+        let scale = crate::capture::monitor_scale(monitor);
         Self {
             frame,
             monitor,
+            scale,
             title,
-            tex: None,
+            tex,
+            stage: 0,
+            painted: false,
+            created: std::time::Instant::now(),
             sel: full_sel,
             anchor: None,
             tool,
@@ -204,8 +222,8 @@ impl Session {
             rx: 1.0,
             ry: 1.0,
             repick: full_frame,
-            toolbar_w: 620.0,
-            toolbar_h: 44.0,
+            toolbar_h: 42.0,
+            toolbar_above: false,
             outcome: None,
             cancelled: false,
         }

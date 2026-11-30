@@ -101,40 +101,36 @@ impl App {
     }
 
     pub(crate) fn begin_capture(&mut self, ctx: &egui::Context, tool: Tool, full_frame: bool) {
+        let t0 = std::time::Instant::now();
         let monitor = capture::monitor_at_cursor();
         let hover = if full_frame {
             None
         } else {
             capture::window_rect_at_cursor()
         };
-        crate::platform::util::log(&format!(
-            "begin_capture tool={tool:?} full={full_frame} monitor={monitor:?} hover={hover:?}"
-        ));
         match capture::capture(monitor) {
             Some(frame) => {
+                let t_cap = t0.elapsed();
                 self.serial = self.serial.wrapping_add(1);
                 self.paint_hidden_sent = false;
-                self.session = Some(Session::new(
+                self.session = Some(Arc::new(Mutex::new(Session::new(
+                    ctx,
                     Arc::new(frame),
                     monitor,
                     overlay::overlay_title(self.serial),
                     tool,
                     hover,
                     full_frame,
+                ))));
+                self.overlay_started = Some(t0);
+                crate::platform::util::log(&format!(
+                    "capture {}x{} in {}ms, session ready in {}ms",
+                    monitor.w,
+                    monitor.h,
+                    t_cap.as_millis(),
+                    t0.elapsed().as_millis()
                 ));
                 self.status.clear();
-
-                if !crate::platform::win::is_ready(panel_title()) {
-                    if self.panel_park.is_some() {
-                        crate::platform::win::show_without_activation(panel_title());
-                    } else {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                        self.remiminimize = true;
-                    }
-                    self.waiting_panel = true;
-                    self.restore_frames = 2;
-                }
             }
             None => self.status = tr(strings::CAPTURE_FAILED_CANNOT_READ_THE_SCREEN).to_owned(),
         }

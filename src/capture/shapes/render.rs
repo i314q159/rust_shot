@@ -18,8 +18,12 @@ pub fn render(frame: &Frame, sel: PhysRect, shapes: &[Shape]) -> image::RgbaImag
     }
 
     let mut layer = tiny_skia::Pixmap::new(w, h).expect("pixmap");
+    let mut drawn = false;
 
-    let flush = |layer: &mut tiny_skia::Pixmap, base: &mut Vec<u8>| {
+    let flush = |layer: &mut tiny_skia::Pixmap, base: &mut Vec<u8>, drawn: bool| {
+        if !drawn {
+            return;
+        }
         let src = layer.data();
         for (dst, s) in base
             .as_chunks_mut::<4>()
@@ -67,6 +71,7 @@ pub fn render(frame: &Frame, sel: PhysRect, shapes: &[Shape]) -> image::RgbaImag
                         tiny_skia::Transform::identity(),
                         None,
                     );
+                    drawn = true;
                 }
             }
             Shape::Arrow { a, b, color, w: sw } => {
@@ -107,6 +112,7 @@ pub fn render(frame: &Frame, sel: PhysRect, shapes: &[Shape]) -> image::RgbaImag
                         tiny_skia::Transform::identity(),
                         None,
                     );
+                    drawn = true;
                 }
             }
             Shape::Pen { pts, color, w } => {
@@ -151,9 +157,11 @@ pub fn render(frame: &Frame, sel: PhysRect, shapes: &[Shape]) -> image::RgbaImag
                         );
                     }
                 }
+                drawn = true;
             }
             Shape::Mosaic { cell, blocks } => {
-                flush(&mut layer, &mut base);
+                flush(&mut layer, &mut base, drawn);
+                drawn = false;
                 for (x, y, rgb) in blocks {
                     fill_blocks(&mut base, w, h, *x - offset.0, *y - offset.1, *cell, *rgb);
                 }
@@ -164,7 +172,8 @@ pub fn render(frame: &Frame, sel: PhysRect, shapes: &[Shape]) -> image::RgbaImag
                 color,
                 size,
             } => {
-                flush(&mut layer, &mut base);
+                flush(&mut layer, &mut base, drawn);
+                drawn = false;
                 draw_text(
                     &mut base,
                     w,
@@ -195,8 +204,10 @@ pub fn render(frame: &Frame, sel: PhysRect, shapes: &[Shape]) -> image::RgbaImag
                         tiny_skia::Transform::identity(),
                         None,
                     );
+                    drawn = true;
                 }
-                flush(&mut layer, &mut base);
+                flush(&mut layer, &mut base, drawn);
+                drawn = false;
                 let label = n.to_string();
                 let size = r * 1.35;
                 let (tw, th) = text_size(&label, size);
@@ -216,7 +227,7 @@ pub fn render(frame: &Frame, sel: PhysRect, shapes: &[Shape]) -> image::RgbaImag
             }
         }
     }
-    flush(&mut layer, &mut base);
+    flush(&mut layer, &mut base, drawn);
 
     image::RgbaImage::from_raw(w, h, base).expect("rgba buffer")
 }

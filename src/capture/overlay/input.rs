@@ -53,6 +53,7 @@ impl Session {
         );
         self.anchor = Some(p);
         self.sel = Some(egui::Rect::from_min_max(p, p));
+        self.toolbar_above = p.y > self.frame.h as f32 * 0.5;
         self.drag = Drag::Select;
     }
 

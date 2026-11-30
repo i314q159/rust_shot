@@ -34,9 +34,13 @@ pub fn paint(painter: &egui::Painter, shape: &Shape, rx: f32, ry: f32, origin: e
         }
         Shape::Mosaic { cell, blocks } => {
             let step = s(*cell);
+            let mut mesh = egui::Mesh::default();
             for (x, y, rgb) in blocks {
                 let r = egui::Rect::from_min_size(tp((*x, *y)), egui::vec2(step + 0.4, step + 0.4));
-                painter.rect_filled(r, 0.0, egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+                mesh.add_colored_rect(r, egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+            }
+            if !blocks.is_empty() {
+                painter.add(egui::Shape::mesh(mesh));
             }
         }
         Shape::Text {

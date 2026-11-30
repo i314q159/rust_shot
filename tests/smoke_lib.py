@@ -11,6 +11,14 @@ from PIL import ImageGrab
 import probe
 
 user32 = ctypes.windll.user32
+dwmapi = ctypes.windll.dwmapi
+dwmapi.DwmGetWindowAttribute.argtypes = [
+    wintypes.HWND,
+    wintypes.DWORD,
+    ctypes.c_void_p,
+    wintypes.DWORD,
+]
+dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
 
 ROOT = Path(os.environ["TEMP"]) / "rustshot-verify"
 APP_DIR = ROOT / "app"
@@ -125,6 +133,13 @@ def window_rect(hwnd: int) -> tuple[int, int, int, int]:
 def onscreen(hwnd: int) -> bool:
     rect = window_rect(hwnd)
     return user32.IsWindowVisible(hwnd) and rect[0] > -10000 and rect[2] > rect[0]
+
+
+def cloaked(hwnd: int) -> bool:
+    state = ctypes.c_int(0)
+    size = ctypes.sizeof(state)
+    hresult = dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(state), size)
+    return hresult == 0 and state.value != 0
 
 
 def close_window(hwnd: int) -> None:

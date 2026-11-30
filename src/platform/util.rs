@@ -27,6 +27,14 @@ pub fn log_path() -> PathBuf {
     base.join("RustShot").join("rustshot.log")
 }
 
+fn log_stamp() -> String {
+    let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!(
+        "{:04}{:02}{:02}_{:02}{:02}{:02}.{:03}",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds
+    )
+}
+
 pub fn log(msg: &str) {
     let path = log_path();
     if let Some(dir) = path.parent() {
@@ -42,7 +50,7 @@ pub fn log(msg: &str) {
         .append(true)
         .open(&path)
     {
-        let _ = writeln!(f, "[{}] {}", timestamp(), msg);
+        let _ = writeln!(f, "[{}] {}", log_stamp(), msg);
     }
 }
 

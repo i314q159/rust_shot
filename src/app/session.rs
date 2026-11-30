@@ -1,75 +1,100 @@
 use super::*;
 use crate::app::files::{copy_and_save, save_png};
 
+fn lock(shared: &Arc<Mutex<Session>>) -> std::sync::MutexGuard<'_, Session> {
+    shared.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl App {
     pub(crate) fn run_overlay(&mut self, ctx: &egui::Context) {
-        if self.session.is_none() {
+        let Some(shared) = self.session.clone() else {
+            return;
+        };
+
+        let (monitor, scale, outcome, cancelled, revealed) = {
+            let mut sess = lock(&shared);
+            (
+                sess.monitor,
+                sess.scale,
+                sess.outcome.take(),
+                sess.cancelled,
+                sess.stage >= 2,
+            )
+        };
+        if revealed && let Some(t) = self.overlay_started.take() {
+            crate::platform::util::log(&format!(
+                "overlay revealed in {}ms",
+                t.elapsed().as_millis()
+            ));
+        }
+
+        if let Some(o) = outcome {
+            self.end_overlay();
+            self.deliver(o);
+            return;
+        }
+        if cancelled {
+            self.end_overlay();
+            self.status = tr(strings::CANCELLED).to_owned();
             return;
         }
 
-        if self.waiting_panel {
-            if self.restore_frames > 0 {
-                self.restore_frames -= 1;
-                ctx.request_repaint_after(std::time::Duration::from_millis(25));
-                return;
-            }
-            if !crate::platform::win::is_ready(panel_title()) {
-                ctx.request_repaint_after(std::time::Duration::from_millis(25));
-                return;
-            }
-            self.waiting_panel = false;
-            crate::platform::util::log("panel restored, creating overlay");
-        }
-        let mut failed = false;
-        let (outcome, cancelled) = {
-            let Some(sess) = self.session.as_mut() else {
-                return;
-            };
-            let mon = sess.monitor;
+        let id = egui::ViewportId::from_hash_of(("rustshot_overlay", self.serial));
+        let scale = scale.max(0.5);
+        let title = overlay::overlay_title(self.serial);
+        let builder = egui::ViewportBuilder::default()
+            .with_title(&title)
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_active(true)
+            .with_visible(false)
+            .with_inner_size(egui::vec2(
+                monitor.w as f32 / scale,
+                monitor.h as f32 / scale,
+            ))
+            .with_position(egui::pos2(
+                monitor.x as f32 / scale,
+                monitor.y as f32 / scale,
+            ));
 
-            let id = egui::ViewportId::from_hash_of(("rustshot_overlay", self.serial));
-            let title = overlay::overlay_title(self.serial);
-            let builder = egui::ViewportBuilder::default()
-                .with_title(title)
-                .with_decorations(false)
-                .with_resizable(false)
-                .with_always_on_top()
-                .with_taskbar(false)
-                .with_active(true)
-                .with_inner_size(egui::vec2(mon.w as f32, mon.h as f32))
-                .with_position(egui::pos2(mon.x as f32, mon.y as f32));
-            let shown = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                ctx.show_viewport_immediate(id, builder, |ui, _class| {
-                    sess.ui(ui);
-                });
-            }));
-            if shown.is_err() {
-                failed = true;
-                (None, false)
-            } else {
-                (sess.outcome.take(), sess.cancelled)
-            }
-        };
-        if failed {
+        let sess = shared.clone();
+        let shown = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ctx.show_viewport_deferred(id, builder, move |ui, _class| {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    lock(&sess).ui(ui);
+                }));
+                if result.is_err() {
+                    lock(&sess).cancelled = true;
+                    ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                }
+            });
+        }));
+        if shown.is_err() {
             crate::platform::util::log("overlay viewport creation failed, capture aborted");
-            self.session = None;
+            self.end_overlay();
             self.status = tr(strings::COULD_NOT_CREATE_THE_CAPTURE_OVERLAY_TRY_AGAIN).to_owned();
-        } else if let Some(o) = outcome {
-            self.session = None;
-            self.deliver(o);
-        } else if cancelled {
-            self.session = None;
-            self.status = tr(strings::CANCELLED).to_owned();
+            return;
         }
-        if self.session.is_none() && self.remiminimize {
-            self.remiminimize = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        if !revealed {
+            ctx.request_repaint();
         }
     }
 
+    fn end_overlay(&mut self) {
+        self.session = None;
+        self.overlay_started = None;
+    }
+
     pub(crate) fn deliver(&mut self, outcome: Outcome) {
-        let img = outcome.image;
-        match outcome.action {
+        let Outcome {
+            action,
+            frame,
+            rect,
+            shapes,
+        } = outcome;
+        match action {
             Export::Copy => {
                 if self.copy_rx.is_some() {
                     self.status = tr(strings::COPYING_THE_IMAGE).to_owned();
@@ -83,6 +108,7 @@ impl App {
                 std::thread::Builder::new()
                     .name("rustshot-copy".into())
                     .spawn(move || {
+                        let img = crate::capture::shapes::render(&frame, rect, &shapes);
                         let msg = copy_and_save(&img, &dir, auto_save);
                         let _ = tx.send(msg);
                         crate::app::request_repaint();
@@ -114,10 +140,13 @@ impl App {
                             .add_filter(tr(strings::PNG_IMAGE), &["png"])
                             .save_file();
                         let result = match picked {
-                            Some(path) => match save_png(&img, &path) {
-                                Ok(()) => SaveResult::Saved(path),
-                                Err(e) => SaveResult::Failed(e),
-                            },
+                            Some(path) => {
+                                let img = crate::capture::shapes::render(&frame, rect, &shapes);
+                                match save_png(&img, &path) {
+                                    Ok(()) => SaveResult::Saved(path),
+                                    Err(e) => SaveResult::Failed(e),
+                                }
+                            }
                             None => SaveResult::Cancelled,
                         };
                         let _ = tx.send(result);

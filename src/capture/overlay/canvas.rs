@@ -4,25 +4,21 @@ impl Session {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let screen = ctx.viewport_rect();
-        if self.fix_tries == 0 {
-            crate::platform::util::log(&format!(
-                "overlay frame0 ppp={:.4} screen={screen:?} frame={}x{} monitor={:?}",
-                ctx.pixels_per_point(),
-                self.frame.w,
-                self.frame.h,
-                self.monitor
-            ));
-        }
 
-        if self.fix_tries < 8 {
+        if self.stage == 0 {
+            crate::platform::win::disable_transitions(&self.title);
+            crate::platform::util::log(&format!(
+                "overlay first frame +{}ms",
+                self.created.elapsed().as_millis()
+            ));
+            self.stage = 1;
+            ctx.request_repaint();
+        } else if self.fix_tries < 4 {
             let ok = crate::platform::win::force_rect_by_title(&self.title, self.monitor);
             self.fix_tries += 1;
-            if ok && self.fix_tries > 2 {
-                crate::platform::util::log("overlay geometry pinned");
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                self.fix_tries = 8;
+            if ok {
+                self.fix_tries = 4;
             }
-            ctx.request_repaint();
         }
         if screen.width() < 8.0 || screen.height() < 8.0 {
             ctx.request_repaint();
@@ -36,7 +32,7 @@ impl Session {
 
         if self.tex.is_none() {
             self.tex = Some(ctx.load_texture(
-                "rustshot_frozen",
+                format!("rustshot_frozen_{}", self.title),
                 self.frame.to_color_image(),
                 egui::TextureOptions::NEAREST,
             ));
@@ -187,7 +183,11 @@ impl Session {
         let sel_pts = self
             .sel
             .map(|s| egui::Rect::from_min_max(to_p(s.min), to_p(s.max)));
-        let mut over = self.show_toolbar(&ctx, screen, sel_pts);
+        let mut over = if self.drag == Drag::Select {
+            Vec::new()
+        } else {
+            self.show_toolbar(&ctx, screen, sel_pts)
+        };
         over.extend(self.show_text_editor(&ctx, rx, ry));
 
         let (pressed, released) =
@@ -242,6 +242,28 @@ impl Session {
             } else {
                 self.cancelled = true;
             }
+        }
+
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.cancelled = true;
+        }
+
+        if !self.painted {
+            self.painted = true;
+            ctx.request_repaint();
+        } else if self.stage == 1 {
+            self.stage = 2;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+            crate::platform::util::log(&format!(
+                "overlay shown +{}ms",
+                self.created.elapsed().as_millis()
+            ));
+        }
+
+        if self.outcome.is_some() || self.cancelled {
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
     }
 

@@ -12,6 +12,15 @@ import smoke_lib as lib
 
 def open_overlay(exe, *flags) -> int | None:
     lib.start(exe, *flags)
+    deadline = time.time() + 8.0
+    while time.time() < deadline:
+        for hwnd, title, rect in probe.windows():
+            if "RustShot Overlay" not in title or rect[2] - rect[0] < 100:
+                continue
+            if lib.onscreen(hwnd) and not lib.cloaked(hwnd):
+                time.sleep(0.15)
+                return hwnd
+        time.sleep(0.05)
     window = lib.wait_window("RustShot Overlay")
     return window[0] if window else None
 

@@ -62,7 +62,7 @@ pub(crate) enum SaveResult {
 
 pub struct App {
     pub(crate) worker: Worker,
-    pub(crate) session: Option<Session>,
+    pub(crate) session: Option<Arc<Mutex<Session>>>,
     pub(crate) save_dir: PathBuf,
     pub(crate) auto_save: bool,
     pub(crate) status: String,
@@ -72,13 +72,9 @@ pub struct App {
 
     pub(crate) quitting: bool,
 
-    pub(crate) waiting_panel: bool,
-
-    pub(crate) restore_frames: u8,
+    pub(crate) overlay_started: Option<std::time::Instant>,
 
     pub(crate) serial: u64,
-
-    pub(crate) remiminimize: bool,
 
     pub(crate) panel_park: Option<crate::platform::win::Parked>,
 
@@ -160,7 +156,10 @@ impl App {
         let (tray, menu) = build_tray();
         crate::platform::util::log(&format!("app created, tray={}", tray.is_some()));
 
-        let panel_park = if matches!(start, Start::Tray | Start::Check) {
+        let panel_park = if matches!(
+            start,
+            Start::Tray | Start::Check | Start::Region | Start::Full
+        ) {
             let parked = crate::platform::win::park_offscreen(panel_title());
             crate::platform::util::log(&format!(
                 "started in tray, parked={}",
@@ -224,10 +223,8 @@ impl App {
             menu,
             start: Some(start),
             quitting: false,
-            waiting_panel: false,
-            restore_frames: 0,
+            overlay_started: None,
             serial: 0,
-            remiminimize: false,
             panel_park,
             paint_hidden_sent: false,
             save_rx: None,
@@ -299,6 +296,7 @@ impl eframe::App for App {
                 }
             }
         }
+        self.run_overlay(ctx);
         if self.session.is_some() && !self.paint_hidden_sent {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             self.paint_hidden_sent = true;
@@ -307,12 +305,14 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.run_overlay(&ctx);
         self.panel(ui);
         self.dialogs(&ctx);
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        if self.session.is_some() {
+            return [0.0, 0.0, 0.0, 1.0];
+        }
         let c = visuals.panel_fill;
         [
             c.r() as f32 / 255.0,

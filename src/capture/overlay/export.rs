@@ -17,7 +17,11 @@ impl Session {
             sel.width().round().max(1.0) as i32,
             sel.height().round().max(1.0) as i32,
         );
-        let img = shapes::render(&self.frame, rect, &self.shapes);
-        self.outcome = Some(Outcome { action, image: img });
+        self.outcome = Some(Outcome {
+            action,
+            frame: self.frame.clone(),
+            rect,
+            shapes: self.shapes.clone(),
+        });
     }
 }

@@ -6,14 +6,14 @@ use std::ffi::c_void;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap, CreateCompatibleDC,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW, HGDIOBJ,
-    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ROP_CODE, ReleaseDC, SRCCOPY,
-    SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
+    SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GetAncestor, GetCursorPos, GetWindowRect, GetWindowThreadProcessId, WindowFromPoint,
@@ -55,7 +55,7 @@ impl Frame {
     }
 
     pub fn to_color_image(&self) -> egui::ColorImage {
-        egui::ColorImage::from_rgba_unmultiplied([self.w as usize, self.h as usize], &self.rgba)
+        egui::ColorImage::from_rgba_premultiplied([self.w as usize, self.h as usize], &self.rgba)
     }
 }
 
@@ -74,7 +74,10 @@ pub fn cursor_pos() -> (i32, i32) {
 }
 
 pub fn monitor_at_cursor() -> PhysRect {
-    let (x, y) = cursor_pos();
+    monitor_of(cursor_pos())
+}
+
+fn monitor_of((x, y): (i32, i32)) -> PhysRect {
     unsafe {
         let hmon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {
@@ -90,6 +93,26 @@ pub fn monitor_at_cursor() -> PhysRect {
     }
 }
 
+pub fn monitor_scale(monitor: PhysRect) -> f32 {
+    let center = (monitor.x + monitor.w / 2, monitor.y + monitor.h / 2);
+    unsafe {
+        let hmon = MonitorFromPoint(
+            POINT {
+                x: center.0,
+                y: center.1,
+            },
+            MONITOR_DEFAULTTONEAREST,
+        );
+        let mut dx = 0u32;
+        let mut dy = 0u32;
+        if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() && dx > 0 {
+            dx as f32 / 96.0
+        } else {
+            1.0
+        }
+    }
+}
+
 pub fn capture(region: PhysRect) -> Option<Frame> {
     let w = region.w.max(1);
     let h = region.h.max(1);
@@ -98,53 +121,58 @@ pub fn capture(region: PhysRect) -> Option<Frame> {
         if screen.is_invalid() {
             return None;
         }
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: 0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let bmp = match CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(bmp) if !bits.is_null() => bmp,
+            _ => {
+                let _ = ReleaseDC(None, screen);
+                return None;
+            }
+        };
         let mem = CreateCompatibleDC(Some(screen));
-        let bmp = CreateCompatibleBitmap(screen, w, h);
-        if mem.is_invalid() || bmp.is_invalid() {
+        if mem.is_invalid() {
+            let _ = DeleteObject(HGDIOBJ(bmp.0));
             let _ = ReleaseDC(None, screen);
             return None;
         }
         let old = SelectObject(mem, HGDIOBJ(bmp.0));
-
-        let rop = ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0);
-        let blit_ok = BitBlt(mem, 0, 0, w, h, Some(screen), region.x, region.y, rop).is_ok();
-
-        let mut bi = BITMAPINFO::default();
-        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        bi.bmiHeader.biWidth = w;
-        bi.bmiHeader.biHeight = -h;
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        bi.bmiHeader.biCompression = 0;
-
+        // CAPTUREBLT 会让 BitBlt 走一条极慢的路径（实测 1920x1200 要 100ms+，
+        // 不带它只要 10~25ms）。代价是分层窗口（部分游戏/播放器的浮层）可能
+        // 截不到；对截图取景来说这个取舍很划算。
+        let t_blit = std::time::Instant::now();
+        let blit_ok = BitBlt(mem, 0, 0, w, h, Some(screen), region.x, region.y, SRCCOPY).is_ok();
+        let blit_ms = t_blit.elapsed().as_millis();
         let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
-        let lines = if blit_ok {
-            GetDIBits(
-                mem,
-                bmp,
-                0,
-                h as u32,
-                Some(buf.as_mut_ptr() as *mut c_void),
-                &mut bi,
-                DIB_RGB_COLORS,
-            )
-        } else {
-            0
-        };
-
+        if blit_ok {
+            std::ptr::copy_nonoverlapping(bits as *const u8, buf.as_mut_ptr(), buf.len());
+        }
         SelectObject(mem, old);
-        let _ = DeleteObject(HGDIOBJ(bmp.0));
         let _ = DeleteDC(mem);
+        let _ = DeleteObject(HGDIOBJ(bmp.0));
         let _ = ReleaseDC(None, screen);
-
-        if lines == 0 {
+        if !blit_ok {
             return None;
         }
-
         for px in buf.as_chunks_mut::<4>().0 {
             px.swap(0, 2);
             px[3] = 255;
         }
+        crate::platform::util::log(&format!(
+            "capture {w}x{h}: blit {blit_ms}ms, convert {}ms",
+            t_blit.elapsed().as_millis().saturating_sub(blit_ms)
+        ));
 
         Some(Frame {
             w: w as u32,
