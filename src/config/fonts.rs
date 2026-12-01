@@ -9,12 +9,62 @@ pub struct LoadedFont {
 static FONT: OnceLock<Option<LoadedFont>> = OnceLock::new();
 static RASTER: OnceLock<Option<fontdue::Font>> = OnceLock::new();
 
+#[cfg(windows)]
 const CANDIDATES: &[(&str, u32, &str)] = &[
     ("C:\\Windows\\Fonts\\msyh.ttc", 0, "Microsoft YaHei"),
     ("C:\\Windows\\Fonts\\msyh.ttf", 0, "Microsoft YaHei"),
     ("C:\\Windows\\Fonts\\simhei.ttf", 0, "SimHei"),
     ("C:\\Windows\\Fonts\\simsun.ttc", 0, "SimSun"),
     ("C:\\Windows\\Fonts\\segoeui.ttf", 0, "Segoe UI"),
+];
+
+#[cfg(target_os = "linux")]
+const CANDIDATES: &[(&str, u32, &str)] = &[
+    (
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        2,
+        "Noto Sans CJK SC",
+    ),
+    (
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        0,
+        "Noto Sans CJK JP",
+    ),
+    (
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        2,
+        "Noto Sans CJK SC",
+    ),
+    (
+        "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
+        0,
+        "Noto Sans CJK SC",
+    ),
+    (
+        "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+        2,
+        "Noto Serif CJK SC",
+    ),
+    (
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        0,
+        "WenQuanYi Micro Hei",
+    ),
+    (
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        0,
+        "WenQuanYi Zen Hei",
+    ),
+    (
+        "/usr/share/fonts/opentype/source-han-sans/SourceHanSansSC-Regular.otf",
+        0,
+        "Source Han Sans SC",
+    ),
+    (
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+        0,
+        "Droid Sans Fallback",
+    ),
 ];
 
 fn probe(path: &str, index: u32) -> Option<Vec<u8>> {

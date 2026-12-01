@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.rustshot</id>
+
+  <name>RustShot</name>
+  <summary>Take screenshots and annotate them</summary>
+  <summary xml:lang="zh_CN">截图并添加标注</summary>
+
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+
+  <description>
+    <p>
+      RustShot is a lightweight screenshot and annotation tool. Pick a region or
+      capture the whole screen, then draw rectangles, arrows, freehand strokes,
+      text, mosaics and numbered markers before copying the result to the
+      clipboard or saving it as a PNG.
+    </p>
+    <p xml:lang="zh_CN">
+      RustShot 是一个轻量级截图与标注工具：区域截图或整屏截图后，可以画矩形、箭头、
+      画笔、文字、马赛克和序号，再复制到剪贴板或另存为 PNG。
+    </p>
+    <ul>
+      <li>Region capture with an interactive overlay</li>
+      <li>Full screen capture straight to the clipboard</li>
+      <li>Optional auto-save to ~/Pictures/RustShot</li>
+      <li>Works on GNOME Wayland through the GNOME Shell screenshot interface</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.rustshot.desktop</launchable>
+  <url type="homepage">https://github.com/i314q159/rust_shot</url>
+  <url type="bugtracker">https://github.com/i314q159/rust_shot/issues</url>
+
+  <developer id="io.github.rustshot">
+    <name>RustShot</name>
+  </developer>
+
+  <provides>
+    <binary>rust_shot</binary>
+  </provides>
+
+  <categories>
+    <category>Graphics</category>
+    <category>Utility</category>
+  </categories>
+
+  <keywords>
+    <keyword>screenshot</keyword>
+    <keyword>capture</keyword>
+    <keyword>annotate</keyword>
+    <keyword>wayland</keyword>
+    <keyword>gnome</keyword>
+  </keywords>
+
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,0 +1,27 @@
+[Desktop Entry]
+Type=Application
+Name=RustShot
+Name[zh_CN]=RustShot 截图
+GenericName=Screenshot Tool
+GenericName[zh_CN]=截图工具
+Comment=Take screenshots and annotate them
+Comment[zh_CN]=截图并添加标注
+Exec=rust_shot --panel
+Icon=rustshot
+Terminal=false
+Categories=Graphics;Utility;
+Keywords=screenshot;capture;annotate;snip;wayland;gnome;
+Keywords[zh_CN]=截图;标注;区域截图;全屏;
+StartupNotify=false
+StartupWMClass=rustshot
+Actions=CaptureRegion;CaptureFull;
+
+[Desktop Action CaptureRegion]
+Name=Region capture
+Name[zh_CN]=区域截图
+Exec=rust_shot --capture
+
+[Desktop Action CaptureFull]
+Name=Full screen capture
+Name[zh_CN]=整屏截图
+Exec=rust_shot --full

@@ -10,6 +10,7 @@ impl App {
         let mut retry = false;
         let mut close = false;
         let mut install_now = false;
+        #[cfg(windows)]
         let mut silent_toggle: Option<bool> = None;
         let mut page: Option<String> = None;
         let current = self.update.clone();
@@ -28,18 +29,21 @@ impl App {
                         .size(11.0)
                         .color(crate::theme::text_faint()),
                 );
-                let mut silent = self.auto_update == crate::update::AutoUpdate::Silent;
-                if ui
-                    .checkbox(
-                        &mut silent,
-                        tr(strings::INSTALL_NEW_VERSIONS_SILENTLY_DO_NOT_ASK),
-                    )
-                    .on_hover_text(tr(
-                        strings::WRITES_AUTO_UPDATE_SILENT_TO_CONFIG_TOML_ONE_UAC,
-                    ))
-                    .changed()
+                #[cfg(windows)]
                 {
-                    silent_toggle = Some(silent);
+                    let mut silent = self.auto_update == crate::update::AutoUpdate::Silent;
+                    if ui
+                        .checkbox(
+                            &mut silent,
+                            tr(strings::INSTALL_NEW_VERSIONS_SILENTLY_DO_NOT_ASK),
+                        )
+                        .on_hover_text(tr(
+                            strings::WRITES_AUTO_UPDATE_SILENT_TO_CONFIG_TOML_ONE_UAC,
+                        ))
+                        .changed()
+                    {
+                        silent_toggle = Some(silent);
+                    }
                 }
                 ui.add_space(6.0);
                 match &current {
@@ -141,9 +145,11 @@ impl App {
                     match &self.install {
                         Install::Idle => {
                             ui.label(
-                                egui::RichText::new(tr(
-                                    strings::DOWNLOAD_VERIFY_AND_INSTALL_SILENTLY_ONE_UAC,
-                                ))
+                                egui::RichText::new(if cfg!(windows) {
+                                    tr(strings::DOWNLOAD_VERIFY_AND_INSTALL_SILENTLY_ONE_UAC)
+                                } else {
+                                    tr(strings::LINUX_UPDATE_VIA_PACKAGE)
+                                })
                                 .size(11.0)
                                 .color(crate::theme::text_faint()),
                             );
@@ -216,8 +222,10 @@ impl App {
                                 !busy,
                                 egui::Button::new(if matches!(self.install, Install::Failed(_)) {
                                     tr(strings::RETRY_UPDATE)
-                                } else {
+                                } else if cfg!(windows) {
                                     tr(strings::UPDATE_NOW)
+                                } else {
+                                    tr(strings::OPEN_DOWNLOAD_PAGE)
                                 }),
                             )
                             .clicked()
@@ -240,6 +248,7 @@ impl App {
                     });
                 });
             });
+        #[cfg(windows)]
         if let Some(silent) = silent_toggle {
             self.auto_update = if silent {
                 crate::update::AutoUpdate::Silent

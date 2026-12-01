@@ -31,33 +31,49 @@ impl App {
         if let Some(o) = outcome {
             self.end_overlay();
             self.deliver(o);
+            self.maybe_restore_panel(ctx);
+            // 复制 / 保存可能在线程里进行；只有在没有后台任务时才立即退出。
+            if self.quit_after_capture && self.copy_rx.is_none() && self.save_rx.is_none() {
+                self.finish_oneshot(ctx);
+            }
             return;
         }
         if cancelled {
             self.end_overlay();
             self.status = tr(strings::CANCELLED).to_owned();
+            self.finish_oneshot(ctx);
+            self.maybe_restore_panel(ctx);
             return;
         }
 
         let id = egui::ViewportId::from_hash_of(("rustshot_overlay", self.serial));
-        let scale = scale.max(0.5);
         let title = overlay::overlay_title(self.serial);
-        let builder = egui::ViewportBuilder::default()
+        let mut builder = egui::ViewportBuilder::default()
             .with_title(&title)
             .with_decorations(false)
-            .with_resizable(false)
             .with_always_on_top()
             .with_taskbar(false)
             .with_active(true)
             .with_visible(false)
-            .with_inner_size(egui::vec2(
-                monitor.w as f32 / scale,
-                monitor.h as f32 / scale,
-            ))
-            .with_position(egui::pos2(
-                monitor.x as f32 / scale,
-                monitor.y as f32 / scale,
-            ));
+            .with_app_id("rustshot");
+        if capture::overlay_fullscreen() {
+            // Wayland 不允许应用摆放窗口；X11 的 Mutter 也只把 ConfigureWindow 当请求。
+            // 注意不能在这里保留 resizable(false)：winit 会把当前尺寸写成 min=max 的
+            // size hints，Mutter 会因此拒绝全屏请求（窗口固定在 800×600）。
+            builder = builder.with_fullscreen(true).with_resizable(true);
+        } else {
+            let scale = scale.max(0.5);
+            builder = builder
+                .with_resizable(false)
+                .with_inner_size(egui::vec2(
+                    monitor.w as f32 / scale,
+                    monitor.h as f32 / scale,
+                ))
+                .with_position(egui::pos2(
+                    monitor.x as f32 / scale,
+                    monitor.y as f32 / scale,
+                ));
+        }
 
         let sess = shared.clone();
         let shown = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -75,6 +91,7 @@ impl App {
             crate::platform::util::log("overlay viewport creation failed, capture aborted");
             self.end_overlay();
             self.status = tr(strings::COULD_NOT_CREATE_THE_CAPTURE_OVERLAY_TRY_AGAIN).to_owned();
+            self.finish_oneshot(ctx);
             return;
         }
         if !revealed {

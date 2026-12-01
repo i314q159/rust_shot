@@ -1,13 +1,17 @@
 use crate::config::i18n::strings;
+use crate::config::i18n::tr;
+#[cfg(windows)]
+use crate::config::i18n::{tr1, tr3};
+#[cfg(windows)]
 use std::ffi::c_void;
 
+#[cfg(windows)]
 use windows::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_NAMED_PROXY,
     WINHTTP_ACCESS_TYPE_NO_PROXY, WinHttpCloseHandle, WinHttpOpen,
 };
+#[cfg(windows)]
 use windows::core::PCWSTR;
-
-use crate::config::i18n::{tr, tr1, tr3};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Proxy {
@@ -55,6 +59,7 @@ impl Proxy {
         Self::System
     }
 
+    #[cfg(windows)]
     pub fn address(&self) -> Option<String> {
         match self {
             Self::Manual { host, port } => Some(format!("{host}:{port}")),
@@ -83,8 +88,10 @@ impl Proxy {
     }
 }
 
+#[cfg(windows)]
 pub struct Session(pub *mut c_void);
 
+#[cfg(windows)]
 impl Drop for Session {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -93,10 +100,12 @@ impl Drop for Session {
     }
 }
 
+#[cfg(windows)]
 pub fn open(agent: &str) -> Result<Session, String> {
     open_with(&Proxy::current(), agent)
 }
 
+#[cfg(windows)]
 pub fn open_with(proxy: &Proxy, agent: &str) -> Result<Session, String> {
     let access = match proxy {
         Proxy::System => WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -130,6 +139,7 @@ pub fn open_with(proxy: &Proxy, agent: &str) -> Result<Session, String> {
     Ok(Session(raw))
 }
 
+#[cfg(windows)]
 pub fn hint() -> String {
     tr1(strings::PROXY_2, Proxy::current().label())
 }

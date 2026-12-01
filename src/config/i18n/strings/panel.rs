@@ -218,6 +218,35 @@ pub const HELP_MESSAGE: Text = Text {
          Hotkeys: F1 region - F2 full screen - Ctrl+Alt+Q quit",
 };
 
+#[cfg(target_os = "linux")]
+pub const LINUX_HELP_MESSAGE: Text = Text {
+    zh: "RustShot\n\n\
+         无参数 / --panel   启动并显示主面板（已在运行则唤起它）\n\
+         --tray, --silent   启动后隐藏到托盘（供开机自启用）\n\
+         --capture, -c      立即区域截图（Wayland 下基于整张桌面）\n\
+         --full, -f         立即全屏截图到剪贴板\n\
+         --check-update     检查更新（打开 GitHub 发布页）\n\
+         --install-shortcuts    注册 GNOME 快捷键 Ctrl+Alt+S / Ctrl+Alt+F\n\
+         --uninstall-shortcuts  移除上述快捷键\n\
+         --version          显示版本号\n\n\
+         Wayland 不允许应用读取全局光标位置或摆放窗口，\n\
+         因此区域截图会先抓取整个桌面，再在覆盖层里选择范围。\n\
+         GNOME 快捷键也可以在“设置 → 键盘 → 自定义快捷键”里手动绑定。",
+    en: "RustShot\n\n\
+         (no args) / --panel  start with the main panel (or show the running one)\n\
+         --tray, --silent  start hidden in the tray (used by autostart)\n\
+         --capture, -c     region capture right away (whole desktop on Wayland)\n\
+         --full, -f        full screen to the clipboard\n\
+         --check-update    check for updates (opens the GitHub release page)\n\
+         --install-shortcuts    add GNOME shortcuts Ctrl+Alt+S / Ctrl+Alt+F\n\
+         --uninstall-shortcuts  remove those shortcuts\n\
+         --version         print the version\n\n\
+         Wayland does not let apps read the global cursor position or place\n\
+         windows, so region capture takes the whole desktop first and lets you\n\
+         pick a rectangle in the overlay.\n\
+         Shortcuts can also be bound in Settings > Keyboard > Custom Shortcuts.",
+};
+
 pub const TIPS: [Text; 5] = [
     Text {
         zh: "截图后：拖选区域 · 单击选中窗口",

@@ -15,6 +15,7 @@ pub(crate) fn copy_and_save(
             Err(e) => msg.push_str(&tr1(strings::AUTO_SAVE_FAILED, e)),
         }
     }
+    crate::platform::util::log(&format!("copy: {msg}"));
     msg
 }
 
@@ -30,13 +31,20 @@ pub(crate) fn save_auto_to(
 }
 
 pub(crate) fn copy_to_clipboard(img: &image::RgbaImage) -> Result<(), String> {
-    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    cb.set_image(arboard::ImageData {
-        width: img.width() as usize,
-        height: img.height() as usize,
-        bytes: std::borrow::Cow::Borrowed(img.as_raw()),
-    })
-    .map_err(|e| e.to_string())
+    #[cfg(target_os = "linux")]
+    {
+        crate::platform::linux::copy_image(img)
+    }
+    #[cfg(windows)]
+    {
+        let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+        cb.set_image(arboard::ImageData {
+            width: img.width() as usize,
+            height: img.height() as usize,
+            bytes: std::borrow::Cow::Borrowed(img.as_raw()),
+        })
+        .map_err(|e| e.to_string())
+    }
 }
 
 pub(crate) fn save_png(img: &image::RgbaImage, path: &std::path::Path) -> Result<(), String> {

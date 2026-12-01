@@ -1,0 +1,3 @@
+#!/bin/sh
+# 兼容别名：包名是 rustshot，实际可执行文件是 rust_shot。
+exec rust_shot "$@"

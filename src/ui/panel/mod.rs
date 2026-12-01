@@ -26,9 +26,7 @@ impl App {
                         ui.separator();
                         if ui.button(tr(strings::OPEN_SAVE_FOLDER)).clicked() {
                             let _ = std::fs::create_dir_all(&self.save_dir);
-                            let _ = std::process::Command::new("explorer")
-                                .arg(&self.save_dir)
-                                .spawn();
+                            crate::platform::util::open_path(&self.save_dir);
                             ui.close();
                         }
                     });

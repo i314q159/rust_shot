@@ -84,11 +84,31 @@ pub fn is_zh() -> bool {
     lang() == Lang::Zh
 }
 
+#[cfg(windows)]
 pub fn detect() -> Lang {
     use windows::Win32::Globalization::GetUserDefaultUILanguage;
 
     let primary = unsafe { GetUserDefaultUILanguage() } & 0x3ff;
     if primary == 0x04 { Lang::Zh } else { Lang::En }
+}
+
+#[cfg(target_os = "linux")]
+pub fn detect() -> Lang {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        let Ok(value) = std::env::var(key) else {
+            continue;
+        };
+        if value.is_empty() {
+            continue;
+        }
+        let value = value.to_ascii_lowercase();
+        return if value.starts_with("zh") {
+            Lang::Zh
+        } else {
+            Lang::En
+        };
+    }
+    Lang::En
 }
 
 pub fn resolve(pref: Preference) -> Lang {
@@ -112,6 +132,7 @@ pub fn tr2(text: Text, a: impl std::fmt::Display, b: impl std::fmt::Display) -> 
     once.replacen("{}", &b.to_string(), 1)
 }
 
+#[cfg(windows)]
 pub fn tr3(
     text: Text,
     a: impl std::fmt::Display,

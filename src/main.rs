@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
 mod capture;
@@ -22,26 +22,48 @@ fn main() {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    if let Some(pos) = args.iter().position(|a| a == "--apply-update") {
-        let pid = args
-            .get(pos + 1)
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0);
-        if let Some(source) = args.get(pos + 2) {
-            let app = args
-                .get(pos + 3)
-                .map(std::path::PathBuf::from)
-                .or_else(|| std::env::current_exe().ok())
-                .unwrap_or_else(|| std::path::PathBuf::from(source));
-            update::apply::run(pid, std::path::Path::new(source), &app);
+    #[cfg(windows)]
+    {
+        if let Some(pos) = args.iter().position(|a| a == "--apply-update") {
+            let pid = args
+                .get(pos + 1)
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
+            if let Some(source) = args.get(pos + 2) {
+                let app = args
+                    .get(pos + 3)
+                    .map(std::path::PathBuf::from)
+                    .or_else(|| std::env::current_exe().ok())
+                    .unwrap_or_else(|| std::path::PathBuf::from(source));
+                update::apply::run(pid, std::path::Path::new(source), &app);
+            }
+            return;
         }
-        return;
+    }
+
+    for arg in &args {
+        match arg.as_str() {
+            "--version" | "-V" => {
+                println!("RustShot {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            #[cfg(target_os = "linux")]
+            "--install-shortcuts" => {
+                report(platform::linux::install_shortcuts());
+                return;
+            }
+            #[cfg(target_os = "linux")]
+            "--uninstall-shortcuts" => {
+                report(platform::linux::uninstall_shortcuts());
+                return;
+            }
+            _ => {}
+        }
     }
 
     let mut requested: Option<app::Start> = None;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    for arg in &args {
+        match arg.as_str() {
             "--panel" | "--show" => requested = Some(app::Start::Panel),
             "--capture" | "-c" => requested = Some(app::Start::Region),
             "--full" | "-f" => requested = Some(app::Start::Full),
@@ -53,8 +75,12 @@ fn main() {
             }
             _ => {}
         }
-        i += 1;
     }
+
+    // Linux 上面板是主要入口：无参数启动等同于打开面板；托盘图标能否显示
+    // 取决于桌面是否提供 StatusNotifier 宿主（如 GNOME 的 AppIndicator 扩展）。
+    #[cfg(target_os = "linux")]
+    let requested = requested.or(Some(app::Start::Panel));
 
     let already = app::worker::instance_exists();
     let (start, forward) = resolve_launch(requested, already);
@@ -67,19 +93,33 @@ fn main() {
         return;
     };
 
-    let icon = ui::tray::app_icon(64);
+    let quit_after_capture =
+        cfg!(target_os = "linux") && matches!(start, app::Start::Region | app::Start::Full);
+
+    let icon = ui::app_icon(64);
+    let viewport = egui::ViewportBuilder::default()
+        .with_title(app::panel_title())
+        .with_inner_size([470.0, 460.0])
+        .with_min_inner_size([400.0, 300.0])
+        .with_icon(std::sync::Arc::new(icon))
+        .with_app_id("rustshot");
+
+    // Linux 上先隐藏主窗口，避免它出现在截图里；面板按需再显示。
+    #[cfg(target_os = "linux")]
+    let viewport = if matches!(start, app::Start::Panel) {
+        viewport
+    } else {
+        viewport.with_visible(false)
+    };
+
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(app::panel_title())
-            .with_inner_size([470.0, 460.0])
-            .with_min_inner_size([400.0, 300.0])
-            .with_icon(std::sync::Arc::new(icon)),
+        viewport,
         ..Default::default()
     };
     if let Err(e) = eframe::run_native(
         "RustShot",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, start)))),
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, start, quit_after_capture)))),
     ) {
         platform::util::log(&format!("eframe exited with error: {e}"));
     }
@@ -102,6 +142,18 @@ fn resolve_launch(
     }
 }
 
+#[cfg(target_os = "linux")]
+fn report(result: Result<String, String>) {
+    match result {
+        Ok(msg) => println!("{msg}"),
+        Err(e) => {
+            eprintln!("rustshot: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+#[cfg(windows)]
 fn show_help() {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
     use windows::core::PCWSTR;
@@ -115,4 +167,9 @@ fn show_help() {
             MB_OK | MB_ICONINFORMATION,
         );
     }
+}
+
+#[cfg(not(windows))]
+fn show_help() {
+    println!("{}", tr(strings::LINUX_HELP_MESSAGE));
 }

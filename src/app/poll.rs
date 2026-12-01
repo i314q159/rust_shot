@@ -74,7 +74,8 @@ impl App {
                     UpdateStatus::Failed(e) => self.status = tr1(strings::UPDATE_CHECK_FAILED, e),
                     _ => {}
                 }
-                let auto = self.auto_update == crate::update::AutoUpdate::Silent
+                let auto = cfg!(windows)
+                    && self.auto_update == crate::update::AutoUpdate::Silent
                     && matches!(status, UpdateStatus::Newer(_));
                 self.update = status;
                 if auto {
@@ -127,20 +128,26 @@ impl App {
         }
     }
 
-    pub(crate) fn poll_copy(&mut self) {
+    pub(crate) fn poll_copy(&mut self, ctx: &egui::Context) {
         let Some(rx) = self.copy_rx.take() else {
             return;
         };
         match rx.try_recv() {
-            Ok(msg) => self.status = msg,
+            Ok(msg) => {
+                self.status = msg;
+                self.finish_oneshot(ctx);
+                self.maybe_restore_panel(ctx);
+            }
             Err(std::sync::mpsc::TryRecvError::Empty) => self.copy_rx = Some(rx),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.status = tr(strings::THE_COPY_THREAD_EXITED_UNEXPECTEDLY).to_owned();
+                self.finish_oneshot(ctx);
+                self.maybe_restore_panel(ctx);
             }
         }
     }
 
-    pub(crate) fn poll_save(&mut self) {
+    pub(crate) fn poll_save(&mut self, ctx: &egui::Context) {
         let Some(rx) = self.save_rx.take() else {
             return;
         };
@@ -148,12 +155,20 @@ impl App {
             Ok(SaveResult::Saved(path)) => {
                 crate::platform::util::log(&format!("saved {}", path.display()));
                 self.status = tr1(strings::SAVED_2, path.display());
+                self.finish_oneshot(ctx);
             }
-            Ok(SaveResult::Failed(e)) => self.status = tr1(strings::SAVE_FAILED, e),
-            Ok(SaveResult::Cancelled) => self.status = tr(strings::SAVE_CANCELLED).to_owned(),
+            Ok(SaveResult::Failed(e)) => {
+                self.status = tr1(strings::SAVE_FAILED, e);
+                self.finish_oneshot(ctx);
+            }
+            Ok(SaveResult::Cancelled) => {
+                self.status = tr(strings::SAVE_CANCELLED).to_owned();
+                self.finish_oneshot(ctx);
+            }
             Err(std::sync::mpsc::TryRecvError::Empty) => self.save_rx = Some(rx),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.status = tr(strings::SAVE_FAILED_THE_DIALOG_THREAD_EXITED).to_owned();
+                self.finish_oneshot(ctx);
             }
         }
     }

@@ -1,0 +1,14 @@
+#!/bin/sh
+# 卸载后刷新缓存；用户注册的 GNOME 快捷键由用户自己运行
+# `rust_shot --uninstall-shortcuts` 或在系统设置里删除。
+set -e
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+fi
+
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true
+fi
+
+exit 0

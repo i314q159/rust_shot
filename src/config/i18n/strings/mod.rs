@@ -1,3 +1,6 @@
+// 文案按平台全部收录；另一个平台用不到的条目不应产生 dead_code 警告。
+#![cfg_attr(target_os = "linux", allow(dead_code))]
+
 mod capture;
 mod general;
 mod net;

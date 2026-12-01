@@ -1,3 +1,8 @@
+// 更新安装流程（WinHTTP / 自解压安装包）是 Windows 专有的；
+// Linux 版只保留“检查更新 + 打开发布页”，这里允许相关辅助函数暂时未被使用。
+#![cfg_attr(target_os = "linux", allow(dead_code))]
+
+#[cfg(windows)]
 pub(crate) mod apply;
 pub(crate) mod checksum;
 pub(crate) mod json;
@@ -8,9 +13,12 @@ pub(crate) mod version;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
+#[cfg(windows)]
 pub use checksum::{expected_sha, sha256_file};
 pub use json::parse_release;
-pub use net::{download, fetch_latest, open_page};
+#[cfg(windows)]
+pub use net::download;
+pub use net::{fetch_latest, open_page};
 pub use version::{human_size, is_newer, normalize_version, tag_from_release_url};
 
 pub const REPO: &str = "i314q159/rust_shot";
