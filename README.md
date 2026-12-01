@@ -6,6 +6,8 @@
 
 **RustShot is a lightweight screenshot and annotation tool for Windows and GNOME.** Hit a hotkey to freeze the screen, pick the area you want, add boxes, arrows, text, or a mosaic, then copy or save it. On Windows it sits quietly in the system tray after launch; on GNOME it opens a small panel on demand, runs one-shot captures, and can also live in the tray when your desktop provides one—so it never interrupts your work, perfect for turning “what you see” into “what you mean.”
 
+> **Linux / GNOME support is an early, unstable preview.** Expect rough edges; Windows remains the primary platform.
+
 ## Why RustShot
 
 ### Fast capture
