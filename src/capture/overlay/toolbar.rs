@@ -4,7 +4,127 @@ const TOOL_SIZE: egui::Vec2 = egui::vec2(30.0, 28.0);
 const WIDTH_SIZE: egui::Vec2 = egui::vec2(26.0, 28.0);
 const SWATCH: f32 = 18.0;
 
-fn icon_button(ui: &mut egui::Ui, icon: &str, active: bool) -> egui::Response {
+fn arrow_head(
+    painter: &egui::Painter,
+    tip: egui::Pos2,
+    dir: egui::Vec2,
+    size: f32,
+    stroke: egui::Stroke,
+) {
+    let back = tip - dir * size;
+    let normal = egui::vec2(-dir.y, dir.x) * (size * 0.6);
+    painter.line_segment([tip, back + normal], stroke);
+    painter.line_segment([tip, back - normal], stroke);
+}
+
+fn draw_tool_icon(painter: &egui::Painter, rect: egui::Rect, tool: Tool, color: egui::Color32) {
+    let c = rect.center();
+    let stroke = egui::Stroke::new(1.6, color);
+    let half = 7.0;
+
+    match tool {
+        Tool::Select => {
+            let (l, r) = (c.x - half, c.x + half);
+            let (t, b) = (c.y - half, c.y + half);
+            painter.line_segment([egui::pos2(l, c.y), egui::pos2(r, c.y)], stroke);
+            painter.line_segment([egui::pos2(c.x, t), egui::pos2(c.x, b)], stroke);
+            arrow_head(
+                painter,
+                egui::pos2(l, c.y),
+                egui::vec2(-1.0, 0.0),
+                4.0,
+                stroke,
+            );
+            arrow_head(
+                painter,
+                egui::pos2(r, c.y),
+                egui::vec2(1.0, 0.0),
+                4.0,
+                stroke,
+            );
+            arrow_head(
+                painter,
+                egui::pos2(c.x, t),
+                egui::vec2(0.0, -1.0),
+                4.0,
+                stroke,
+            );
+            arrow_head(
+                painter,
+                egui::pos2(c.x, b),
+                egui::vec2(0.0, 1.0),
+                4.0,
+                stroke,
+            );
+        }
+        Tool::Rect => {
+            painter.rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(14.0, 11.0)),
+                1.5,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        Tool::Arrow => {
+            let start = c + egui::vec2(-6.0, 6.0);
+            let tip = c + egui::vec2(6.0, -6.0);
+            painter.line_segment([start, tip], stroke);
+            arrow_head(painter, tip, (tip - start).normalized(), 5.5, stroke);
+        }
+        Tool::Pen => {
+            let tip = c + egui::vec2(-6.0, 6.0);
+            let top = c + egui::vec2(5.0, -5.0);
+            let dir = (top - tip).normalized();
+            let normal = egui::vec2(-dir.y, dir.x);
+            let base = tip + dir * 4.5;
+            painter.add(egui::Shape::convex_polygon(
+                vec![tip, base + normal * 1.6, base - normal * 1.6],
+                color,
+                egui::Stroke::NONE,
+            ));
+            painter.line_segment([base, top], egui::Stroke::new(2.4, color));
+        }
+        Tool::Text => {
+            painter.text(
+                c + egui::vec2(0.0, 0.5),
+                egui::Align2::CENTER_CENTER,
+                "T",
+                egui::FontId::proportional(15.0),
+                color,
+            );
+        }
+        Tool::Mosaic => {
+            let cell = 4.2;
+            let gap = 0.9;
+            let total = 3.0 * cell + 2.0 * gap;
+            let origin = c - egui::vec2(total * 0.5, total * 0.5);
+            for gy in 0..3 {
+                for gx in 0..3 {
+                    if (gx + gy) % 2 != 0 {
+                        continue;
+                    }
+                    let r = egui::Rect::from_min_size(
+                        origin + egui::vec2(gx as f32 * (cell + gap), gy as f32 * (cell + gap)),
+                        egui::vec2(cell, cell),
+                    );
+                    painter.rect_filled(r, 0.5, color);
+                }
+            }
+        }
+        Tool::Number => {
+            painter.circle_stroke(c, 7.0, stroke);
+            painter.text(
+                c + egui::vec2(0.0, 0.3),
+                egui::Align2::CENTER_CENTER,
+                "1",
+                egui::FontId::proportional(10.5),
+                color,
+            );
+        }
+    }
+}
+
+fn icon_button(ui: &mut egui::Ui, tool: Tool, active: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(TOOL_SIZE, egui::Sense::click());
     let fill = if active {
         crate::theme::accent()
@@ -23,13 +143,7 @@ fn icon_button(ui: &mut egui::Ui, icon: &str, active: bool) -> egui::Response {
     } else {
         crate::theme::text_weak()
     };
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        icon,
-        egui::FontId::proportional(15.0),
-        color,
-    );
+    draw_tool_icon(ui.painter(), rect, tool, color);
     resp
 }
 
@@ -142,7 +256,7 @@ impl Session {
                         ui.spacing_mut().button_padding = egui::vec2(9.0, 4.0);
                         ui.horizontal(|ui| {
                             for (index, tool) in Tool::all().iter().enumerate() {
-                                let resp = icon_button(ui, tool.icon(), self.tool == *tool);
+                                let resp = icon_button(ui, *tool, self.tool == *tool);
                                 if resp.clicked() {
                                     self.tool = *tool;
                                 }

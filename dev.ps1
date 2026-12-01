@@ -1,1 +1,0 @@
-./installer/build.ps1

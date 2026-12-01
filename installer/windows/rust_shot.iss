@@ -31,9 +31,9 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-OutputDir=..\outputs
+OutputDir=..\..\outputs
 OutputBaseFilename=RustShot-Setup-{#MyAppVersion}
-SetupIconFile=..\assets\icon\rustshot.ico
+SetupIconFile=..\..\assets\icon\rustshot.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName} {#MyAppVersion}
 WizardStyle=modern
@@ -54,9 +54,9 @@ Name: "startup"; Description: "{cm:TaskStartup}"; GroupDescription: "{cm:TasksGr
 Name: "addtopath"; Description: "{cm:TaskAddToPath}"; GroupDescription: "{cm:TasksGroup}"
 
 [Files]
-Source: "..\target\release\rust_shot.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\LICENSE-MIT.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\release\rust_shot.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\LICENSE-MIT.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 Type: files; Name: "{autoprograms}\{#MyAppName}.lnk"

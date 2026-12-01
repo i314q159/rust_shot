@@ -44,17 +44,6 @@ impl Tool {
             Tool::Number => tr(strings::NUMBER),
         }
     }
-    pub fn icon(self) -> &'static str {
-        match self {
-            Tool::Select => "✥",
-            Tool::Rect => "▭",
-            Tool::Arrow => "↗",
-            Tool::Pen => "✎",
-            Tool::Text => "T",
-            Tool::Mosaic => "▦",
-            Tool::Number => "①",
-        }
-    }
     pub fn all() -> [Tool; 7] {
         [
             Tool::Select,

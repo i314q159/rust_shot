@@ -5,7 +5,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 function Get-InstalledRustShotVersion {
     $subKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{B7E1C0F2-6B4A-4E1D-9A3C-2F5D8C1A7E64}_is1'
