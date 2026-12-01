@@ -68,10 +68,13 @@ pub fn copy_image(img: &image::RgbaImage) -> Result<(), String> {
     }
 
     type ClipWriter = fn(&[u8]) -> Result<(), String>;
-    let helpers: [ClipWriter; 2] = if is_wayland() && !is_gnome() {
-        [copy_with_wl_copy, copy_with_xclip]
+    let helpers: [ClipWriter; 3] = if is_wayland() && !is_gnome() {
+        [copy_with_wl_copy, copy_with_xclip, copy_with_own_server]
+    } else if is_wayland() {
+        [copy_with_xclip, copy_with_wl_copy, copy_with_own_server]
     } else {
-        [copy_with_xclip, copy_with_wl_copy]
+        // X11：自带服务能正确处理大图的 INCR；xclip 在 GNOME 下会把剪贴板卡死。
+        [copy_with_own_server, copy_with_xclip, copy_with_wl_copy]
     };
     let mut helper_err = None;
     for helper in helpers {
@@ -93,12 +96,53 @@ pub fn copy_image(img: &image::RgbaImage) -> Result<(), String> {
     .map_err(|e| helper_err.unwrap_or_else(|| e.to_string()))
 }
 
+fn clip_stamp() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+/// wl-copy / xclip 都会 fork 到后台常驻，后台进程会继承 stdout / stderr。
+/// 用 `output()` / `wait_with_output()` 会一直等不到管道 EOF（复制线程会永久卡住），
+/// 所以把 stderr 落进临时文件，只 wait 直接子进程。
+fn clip_stderr_file(tool: &str, stamp: u128) -> Result<(std::fs::File, PathBuf), String> {
+    let path = std::env::temp_dir().join(format!(
+        "rustshot-{tool}-{}-{stamp}.err",
+        std::process::id()
+    ));
+    let file = std::fs::File::create(&path).map_err(|e| format!("{tool}: {e}"))?;
+    Ok((file, path))
+}
+
+fn clip_result(
+    tool: &str,
+    status: std::process::ExitStatus,
+    err_path: &std::path::Path,
+) -> Result<(), String> {
+    let stderr = std::fs::read_to_string(err_path).unwrap_or_default();
+    let _ = std::fs::remove_file(err_path);
+    if status.success() {
+        Ok(())
+    } else if stderr.trim().is_empty() {
+        Err(format!("{tool}: {status}"))
+    } else {
+        Err(format!("{tool}: {}", stderr.trim()))
+    }
+}
+
+fn copy_with_own_server(png: &[u8]) -> Result<(), String> {
+    crate::platform::x11_clipboard::spawn_server(png)
+}
+
 fn copy_with_wl_copy(png: &[u8]) -> Result<(), String> {
+    let stamp = clip_stamp();
+    let (err, err_path) = clip_stderr_file("wl-copy", stamp)?;
     let mut child = Command::new("wl-copy")
         .args(["--type", "image/png"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::from(err))
         .spawn()
         .map_err(|e| format!("wl-copy: {e}"))?;
     child
@@ -107,44 +151,29 @@ fn copy_with_wl_copy(png: &[u8]) -> Result<(), String> {
         .ok_or_else(|| "wl-copy: stdin unavailable".to_string())?
         .write_all(png)
         .map_err(|e| format!("wl-copy: {e}"))?;
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("wl-copy: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "wl-copy: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
+    let status = child.wait().map_err(|e| format!("wl-copy: {e}"))?;
+    clip_result("wl-copy", status, &err_path)
 }
 
 fn copy_with_xclip(png: &[u8]) -> Result<(), String> {
     // xclip 在 -i 模式下会 fork 到后台继续持有 selection；留下的临时文件由它自己读取。
     // 每次用新文件名，避免旧的 xclip 进程还在懒读取时被新内容覆盖。
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let stamp = clip_stamp();
     let path = std::env::temp_dir().join(format!(
         "rustshot-clipboard-{}-{stamp}.png",
         std::process::id()
     ));
     std::fs::write(&path, png).map_err(|e| format!("xclip: {e}"))?;
-    let out = Command::new("xclip")
+    let (err, err_path) = clip_stderr_file("xclip", stamp)?;
+    let status = Command::new("xclip")
         .args(["-selection", "clipboard", "-t", "image/png", "-i"])
         .arg(&path)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(err))
+        .status()
         .map_err(|e| format!("xclip: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "xclip: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
+    clip_result("xclip", status, &err_path)
 }
 
 const MEDIA_KEYS: &str = "org.gnome.settings-daemon.plugins.media-keys";

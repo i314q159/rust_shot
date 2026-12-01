@@ -15,6 +15,8 @@ pub(crate) mod linux;
 pub(crate) mod screen_linux;
 #[cfg(target_os = "linux")]
 pub(crate) mod x11;
+#[cfg(target_os = "linux")]
+pub(crate) mod x11_clipboard;
 
 // 平台无关代码只使用下面三个别名；具体实现按目标系统选择。
 #[cfg(target_os = "linux")]

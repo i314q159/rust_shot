@@ -22,6 +22,14 @@ fn main() {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
 
+    // 内置 X11 剪贴板服务：由 copy_image 以子进程方式拉起，不进入 GUI。
+    #[cfg(target_os = "linux")]
+    if let Some(pos) = args.iter().position(|a| a == "--clipboard-server") {
+        let png_path = args.get(pos + 1).cloned().unwrap_or_default();
+        let ready_path = args.get(pos + 2).cloned().unwrap_or_default();
+        std::process::exit(crate::platform::x11_clipboard::run(&png_path, &ready_path));
+    }
+
     #[cfg(windows)]
     {
         if let Some(pos) = args.iter().position(|a| a == "--apply-update") {
