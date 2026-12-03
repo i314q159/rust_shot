@@ -6,11 +6,6 @@ impl App {
         if let Some(parked) = self.panel_park.take() {
             crate::platform::shell::unpark(panel_title(), parked);
         }
-        // 先恢复不透明度再显示，避免面板以全透明状态闪一下。
-        #[cfg(target_os = "linux")]
-        if crate::platform::linux::is_x11_session() {
-            crate::platform::x11::set_window_opacity(panel_title(), None);
-        }
         self.panel_hidden = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -32,7 +27,6 @@ impl App {
                     self.reveal_on_update = true;
                     self.check_update();
                 }
-                #[cfg(windows)]
                 WorkerEvent::ThemeChanged => self.refresh_theme(ctx),
                 WorkerEvent::Quit => {
                     self.quitting = true;
@@ -55,22 +49,8 @@ impl App {
             }
 
             None => {
-                // Linux 没有 Windows 的 DWM cloak：最小化后 eframe 仍会跑 logic。
-                // X11 上直接 unmap 最干净；先 Minimize 会触发 GNOME 的最小化动画，
-                // 抓屏时窗口还在淡出，冻结画面里会留下半透明残影。
-                // Wayland 下 set_visible(false) 无效，只能靠 minimize。
-                #[cfg(target_os = "linux")]
-                let x11 = crate::platform::linux::is_x11_session();
-                #[cfg(not(target_os = "linux"))]
-                let x11 = false;
-                // Mutter 在 unmap 时会把窗口淡出；先设成全透明，冻屏里就不会有残影。
-                #[cfg(target_os = "linux")]
-                if x11 {
-                    crate::platform::x11::set_window_opacity(panel_title(), Some(0.0));
-                }
-                if !x11 {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                }
+                // 停靠失败时退回到最小化 + 隐藏；再等一小段时间后抓屏。
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             }
@@ -135,9 +115,8 @@ impl App {
             crate::platform::util::log("capture already scheduled, ignoring new capture request");
             return;
         }
-        // 面板可见时先把它藏起来：GNOME/X11 下窗口会被合成器摆布，冻屏里带上面板
-        // 非常明显。Windows 直接把窗口挪到屏幕外，可以立刻抓屏；其它平台等它
-        // 真正从屏幕上消失（见 poll_pending_capture）。
+        // 面板可见时先把它藏起来，避免截图里带上面板。Windows 通过 DWM cloak
+        // 把窗口移出合成；如果停靠失败，则等它从屏幕上消失（见 poll_pending_capture）。
         if !self.panel_hidden {
             self.restore_panel = true;
             self.hide_to_tray(ctx);
@@ -145,7 +124,6 @@ impl App {
                 self.pending_capture = Some(PendingCapture {
                     kind: CaptureKind::Overlay { tool, full_frame },
                     since: std::time::Instant::now(),
-                    unmapped_at: None,
                 });
                 ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 return;
@@ -169,12 +147,6 @@ impl App {
         };
         match capture::capture(monitor) {
             Some(frame) => {
-                // Wayland 的覆盖层是全屏窗口，显示的是整块桌面；画面尺寸就是逻辑边界。
-                let monitor = if capture::overlay_fullscreen() {
-                    PhysRect::new(0, 0, frame.w as i32, frame.h as i32)
-                } else {
-                    monitor
-                };
                 let t_cap = t0.elapsed();
                 self.serial = self.serial.wrapping_add(1);
                 self.paint_hidden_sent = false;
@@ -199,7 +171,6 @@ impl App {
             }
             None => {
                 self.status = tr(strings::CAPTURE_FAILED_CANNOT_READ_THE_SCREEN).to_owned();
-                self.finish_oneshot(ctx);
                 self.maybe_restore_panel(ctx);
             }
         }
@@ -220,7 +191,6 @@ impl App {
                 self.pending_capture = Some(PendingCapture {
                     kind: CaptureKind::Full,
                     since: std::time::Instant::now(),
-                    unmapped_at: None,
                 });
                 ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 return;

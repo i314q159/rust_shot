@@ -33,17 +33,14 @@ impl App {
         crate::config::i18n::set(crate::config::i18n::resolve(pref));
         self.persist();
 
-        #[cfg(windows)]
-        {
-            if let Some(m) = &self.menu {
-                m.region.set_text(tr(strings::REGION_CAPTURE));
-                m.full.set_text(tr(strings::FULL_SCREEN));
-                m.panel.set_text(tr(strings::SHOW_PANEL));
-                m.quit.set_text(tr(strings::QUIT));
-            }
-            if let Some(tray) = &self.tray {
-                let _ = tray.set_tooltip(Some(tr(strings::RUSTSHOT)));
-            }
+        if let Some(m) = &self.menu {
+            m.region.set_text(tr(strings::REGION_CAPTURE));
+            m.full.set_text(tr(strings::FULL_SCREEN));
+            m.panel.set_text(tr(strings::SHOW_PANEL));
+            m.quit.set_text(tr(strings::QUIT));
+        }
+        if let Some(tray) = &self.tray {
+            let _ = tray.set_tooltip(Some(tr(strings::RUSTSHOT)));
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(panel_title().to_owned()));
         crate::platform::util::log(&format!(
@@ -110,7 +107,6 @@ impl App {
         self.status = tr1(strings::PROXY, self.proxy.label());
     }
 
-    #[cfg(windows)]
     pub(crate) fn start_install(&mut self) {
         if self.install_rx.is_some() {
             return;
@@ -170,15 +166,5 @@ impl App {
                 }
                 crate::app::request_repaint();
             });
-    }
-
-    /// Linux 通过 apt / .deb 升级，应用内只负责把发布页打开。
-    #[cfg(target_os = "linux")]
-    pub(crate) fn start_install(&mut self) {
-        let UpdateStatus::Newer(rel) = self.update.clone() else {
-            return;
-        };
-        crate::update::open_page(&rel.url);
-        self.status = tr(strings::OPENED_THE_RELEASE_PAGE).to_owned();
     }
 }

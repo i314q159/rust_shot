@@ -24,11 +24,6 @@ pub fn set_dpi_aware() {
     }
 }
 
-/// Windows 通过移动 / 调整覆盖层窗口来对齐显示器，不需要全屏窗口。
-pub fn overlay_fullscreen() -> bool {
-    false
-}
-
 pub fn cursor_pos() -> (i32, i32) {
     let mut p = POINT::default();
     unsafe {

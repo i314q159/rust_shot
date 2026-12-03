@@ -60,8 +60,3 @@ pub fn capture(region: PhysRect) -> Option<Frame> {
 pub fn window_rect_at_cursor() -> Option<PhysRect> {
     crate::platform::screen::window_rect_at_cursor()
 }
-
-/// 覆盖层是否必须用全屏窗口（Wayland 不允许应用自己摆放窗口）。
-pub fn overlay_fullscreen() -> bool {
-    crate::platform::screen::overlay_fullscreen()
-}

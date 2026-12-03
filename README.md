@@ -4,16 +4,13 @@
   <img src="assets/demo.gif" width="900" alt="RustShot demo: freeze the screen, select an area, add rectangles, arrows, and step numbers, then copy">
 </p>
 
-**RustShot is a lightweight screenshot and annotation tool for Windows and GNOME.** Hit a hotkey to freeze the screen, pick the area you want, add boxes, arrows, text, or a mosaic, then copy or save it. On Windows it sits quietly in the system tray after launch; on GNOME it opens a small panel on demand, runs one-shot captures, and can also live in the tray when your desktop provides one—so it never interrupts your work, perfect for turning “what you see” into “what you mean.”
-
-> **Linux / GNOME support is an early, unstable preview.** Expect rough edges; Windows remains the primary platform.
+**RustShot is a lightweight screenshot and annotation tool for Windows.** Hit a hotkey to freeze the screen, pick the area you want, add boxes, arrows, text, or a mosaic, then copy or save it. It sits quietly in the system tray after launch, so it never interrupts your work—perfect for turning “what you see” into “what you mean.”
 
 ## Why RustShot
 
 ### Fast capture
 
-- Windows: `F1` for area capture; `F2` for full-screen capture with annotation
-- GNOME: `Ctrl+Alt+S` for area capture; `Ctrl+Alt+F` for full-screen capture (register them with `rust_shot --install-shortcuts`)
+- `F1` for area capture; `F2` for full-screen capture with annotation
 - Drag to select a region, or single-click to pick a window
 - Move and resize the selection before you confirm it
 - `Enter` or `Ctrl+C` to copy; `Ctrl+S` to save as PNG
@@ -28,9 +25,7 @@ Seven built-in tools: Select, Rectangle, Arrow, Pen, Text, Mosaic, and Auto Numb
 
 ### Stays out of your way
 
-On Windows it lives in the tray after startup—no main window, no Alt+Tab entry, and no second instance when you reopen it. When you need to adjust settings, open the main panel from the tray menu.
-
-On GNOME, RustShot provides a StatusNotifierItem tray icon (pure Rust over D-Bus—no GTK or libappindicator), which your desktop shows when it has a tray host such as the AppIndicator / KStatusNotifierItem extension. Launches and hotkeys are forwarded to a single running instance, and a fresh `--capture` / `--full` run exits as soon as the image is on the clipboard. Closing the panel keeps RustShot running in the background; `rust_shot --tray` (or `--silent`) starts it hidden, and `rust_shot --panel` (also the default when you click the app icon) brings the panel back.
+It lives in the tray after startup—no main window, no Alt+Tab entry, and no second instance when you reopen it. When you need to adjust settings, open the main panel from the tray menu.
 
 <p align="center">
   <img src="assets/screenshot-panel.png" width="300" alt="RustShot main panel">
@@ -42,7 +37,7 @@ Chinese / English interface, light / dark theme, and an option to follow your sy
 
 ### Always up to date
 
-Check for new versions and open the releases page from within the app. The Windows installer supports one-click updates; on Linux, updates come through `apt` / the `.deb` package.
+Check for new versions and open the releases page from within the app. The installed build supports one-click updates.
 
 ## Use cases
 
@@ -59,42 +54,7 @@ Check for new versions and open the releases page from within the app. The Windo
 
 ## Download
 
-Get the Windows installer or the Debian package from [GitHub Releases](https://github.com/i314q159/rust_shot/releases).
-
-**Windows 10 / 11** — run `RustShot-Setup-<version>.exe`.
-
-**GNOME / Debian / Ubuntu** — install the `.deb`; apt pulls in `curl`, `wl-clipboard`, `xclip`, `libglib2.0-bin` and the GL/Wayland libraries:
-
-```bash
-sudo apt install ./rustshot_*.deb
-rust_shot --install-shortcuts   # optional: Ctrl+Alt+S / Ctrl+Alt+F
-```
-
-`--install-shortcuts` writes two GNOME custom shortcuts that call the installed
-binary. You can also bind them manually in Settings → Keyboard → Custom Shortcuts.
-
-### GNOME Wayland
-
-Wayland does not let ordinary apps read the global cursor position or place
-windows. RustShot therefore grabs the whole desktop through the GNOME Shell
-D-Bus screenshot interface (`gdbus`), shows a full-screen overlay on the current
-monitor, and maps your selection back to the original pixels—exports keep full
-resolution. If your GNOME build restricts that interface, run RustShot under an
-X11 session instead.
-
-On an X11 session RustShot uses X11 directly: it can find the monitor and the
-window under the cursor, position the overlay exactly, and register `F1` / `F2` /
-`Ctrl+Alt+S` / `Ctrl+Alt+Q` itself.
-
-### Build the .deb
-
-```bash
-cargo install cargo-deb          # once
-bash build.sh                    # dispatches to installer/debian/build.sh
-# → outputs/rustshot_<version>-1_amd64.deb
-```
-
-On Windows, `bash build.sh` delegates to `installer/windows/build.ps1` (Inno Setup required).
+Get the Windows installer from [GitHub Releases](https://github.com/i314q159/rust_shot/releases). Supports Windows 10 / 11.
 
 ---
 

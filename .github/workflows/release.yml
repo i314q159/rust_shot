@@ -104,53 +104,9 @@ jobs:
           path: outputs/RustShot-Setup-*.exe
           if-no-files-found: error
 
-  linux-deb:
-    name: Linux deb 包
-    needs: version
-    runs-on: ubuntu-22.04
-    steps:
-      - name: 检出代码
-        uses: actions/checkout@v4
-
-      - name: 安装 Rust 工具链（stable + rustfmt + clippy）
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: 安装构建依赖
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config dpkg-dev \
-            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
-            libxrandr-dev libxi-dev libxinerama-dev \
-            libgl1-mesa-dev libegl1-mesa-dev
-
-      - name: 缓存 cargo 产物
-        uses: swatinem/rust-cache@v2
-
-      - name: 质量门（fmt / clippy / test）
-        run: |
-          cargo fmt --check
-          cargo clippy --all-targets -- -D warnings
-          cargo test
-
-      - name: 安装 cargo-deb
-        run: cargo install cargo-deb --locked
-
-      - name: 构建 .deb
-        run: bash installer/debian/build.sh
-
-      - name: 上传 .deb
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-dist
-          path: outputs/*.deb
-          if-no-files-found: error
-
   release:
     name: 发布 ${{ github.ref_name }}
-    needs: [version, windows, linux-deb]
+    needs: [version, windows]
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码（取全量历史，用于生成变更列表）
@@ -171,7 +127,7 @@ jobs:
           set -euo pipefail
           cd dist
           ls -l
-          sha256sum ./*.exe ./*.deb > SHA256SUMS.txt
+          sha256sum ./*.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: 生成发布说明
@@ -181,9 +137,7 @@ jobs:
         run: |
           set -euo pipefail
           setup_name="RustShot-Setup-${VERSION}.exe"
-          deb_name="$(basename "$(ls dist/*.deb | head -n1)")"
           setup_md="$(du -h "dist/${setup_name}" | cut -f1)"
-          deb_md="$(du -h "dist/${deb_name}" | cut -f1)"
 
           if prev="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null)"; then
             log_title="自 ${prev} 起的变更"
@@ -200,51 +154,32 @@ jobs:
           cat > release-notes.md <<EOF
           # RustShot ${VERSION}
 
-          轻量级截图与标注工具，支持 Windows 10 / 11 与 GNOME（Debian / Ubuntu）。
+          Windows 10 / 11 的截图与标注工具。
 
           ## 下载
 
           | 文件 | 说明 |
           | --- | --- |
           | \`${setup_name}\` | Windows 安装包（${setup_md}）：装到 \`C:\\Program Files\\RustShot\` |
-          | \`${deb_name}\` | Debian / Ubuntu 安装包（${deb_md}）：安装到 \`/usr/bin/rust_shot\` |
-          | \`SHA256SUMS.txt\` | 发行产物的 SHA-256 |
+          | \`SHA256SUMS.txt\` | 安装包的 SHA-256 |
 
           ## 安装
 
-          **Windows**：双击安装包，需要一次 UAC 确认；卸载走「设置 → 应用」。无人值守安装：
+          双击安装包，需要一次 UAC 确认；卸载走「设置 → 应用」。无人值守安装：
 
           \`\`\`powershell
           ${setup_name} /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
           \`\`\`
 
-          **GNOME / Debian / Ubuntu**：
-
-          \`\`\`bash
-          sudo apt install ./${deb_name}
-          rust_shot --install-shortcuts   # 可选：注册 Ctrl+Alt+S / Ctrl+Alt+F
-          \`\`\`
-
-          依赖（curl、wl-clipboard、xclip、glib2.0-bin、xdg-utils 等）会由 apt 自动安装。
-
           ## 快捷键
 
-          | 平台 | 热键 | 动作 |
-          | --- | --- | --- |
-          | Windows | \`F1\` / \`Ctrl+Alt+S\` | 区域截图 |
-          | Windows | \`F2\` | 整屏截图并进入标注 |
-          | Windows | \`Ctrl+Alt+Q\` | 退出 |
-          | GNOME | \`Ctrl+Alt+S\` | 区域截图（X11 下也支持 F1） |
-          | GNOME | \`Ctrl+Alt+F\` | 整屏截图到剪贴板（X11 下也支持 F2） |
+          | 热键 | 动作 |
+          | --- | --- |
+          | \`F1\` / \`Ctrl+Alt+S\` | 区域截图 |
+          | \`F2\` | 整屏截图并进入标注 |
+          | \`Ctrl+Alt+Q\` | 退出 |
 
           截图时：\`1\`–\`7\` 切工具、\`Ctrl+Z\` 撤销、\`Enter\` / \`Ctrl+C\` 复制、\`Ctrl+S\` 保存、\`Esc\` 取消。
-
-          ## GNOME Wayland 说明
-
-          Wayland 不允许普通应用读取全局光标位置或摆放窗口，因此区域截图会先通过
-          GNOME Shell 的 D-Bus 截图接口抓取整个桌面，再在全屏覆盖层里选择范围；
-          导出分辨率仍是原始像素。快捷键需要手动注册（\`rust_shot --install-shortcuts\`
-          或在「设置 → 键盘 → 自定义快捷键」里绑定）。
 
           ## ${log_title}
 
@@ -259,7 +194,6 @@ jobs:
           body_path: release-notes.md
           files: |
             dist/RustShot-Setup-${{ needs.version.outputs.version }}.exe
-            dist/*.deb
             dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           # 带 -rc / -beta 的标签自动标记为预发布。

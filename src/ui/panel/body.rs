@@ -128,7 +128,6 @@ impl App {
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.horizontal(|ui| {
-                        #[cfg(windows)]
                         if self.tray.is_none() {
                             ui.label(
                                 egui::RichText::new(tr(strings::TRAY_UNAVAILABLE))
@@ -151,7 +150,6 @@ impl App {
                                 self.quitting = true;
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                             }
-                            #[cfg(windows)]
                             if ui.button(tr(strings::HIDE_TO_TRAY)).clicked() {
                                 let ctx = ui.ctx().clone();
                                 self.hide_to_tray(&ctx);

@@ -7,30 +7,20 @@ authors = ["RustShot"]
 license = "MIT"
 
 [dependencies]
-eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts"] }
 egui = "0.37"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 arboard = "3.7"
-# Linux 使用 xdg-desktop-portal（不依赖 GTK）；Windows 仍然走系统原生文件对话框。
-rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+rfd = "0.18"
 tiny-skia = "0.12"
 fontdue = "0.9"
-
-[target.'cfg(windows)'.dependencies]
 tray-icon = "0.26"
 muda = "0.21"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.13", default-features = false, features = ["randr"] }
-libc = "0.2"
-# ksni 是纯 Rust 的 StatusNotifierItem 实现（走 D-Bus），不需要 GTK / libappindicator。
-tray-icon = { version = "0.26", default-features = false, features = ["ksni"] }
-muda = { version = "0.21", default-features = false }
 
 [build-dependencies]
 winres = "0.1"
 
-[target.'cfg(windows)'.dependencies.windows]
+[dependencies.windows]
 version = "0.62"
 features = [
   "Win32_Foundation",
@@ -54,31 +44,3 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
-
-# ---------------------------------------------------------------- Debian / GNOME
-# 打包：cargo install cargo-deb && bash installer/debian/build.sh
-[package.metadata.deb]
-name = "rustshot"
-maintainer = "i314q159 <i314q159@users.noreply.github.com>"
-copyright = "2025-2026, i314q159"
-section = "graphics"
-priority = "optional"
-depends = "libc6, libgcc-s1, libgl1, libegl1, libwayland-client0, libwayland-egl1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libxcursor1, libxrandr2, libxi6, libxinerama1, libxcb1, libxcb-render0, libxcb-shape0, libxcb-xfixes0, libxcb-randr0, libxcb-xkb1, curl, wl-clipboard, xclip, libglib2.0-bin, xdg-utils, xdg-desktop-portal"
-recommends = "fonts-noto-cjk, xdg-desktop-portal-gnome, gnome-shell-extension-appindicator"
-extended-description = "RustShot 是一个轻量级截图与标注工具：F1/快捷键区域截图、整屏截图、矩形 / 箭头 / 画笔 / 文字 / 马赛克 / 序号标注，支持复制到剪贴板与自动保存。GNOME Wayland 会话通过 GNOME Shell 截图接口工作。"
-maintainer-scripts = "installer/debian"
-assets = [
-  ["target/release/rust_shot", "usr/bin/rust_shot", "755"],
-  ["installer/debian/rustshot", "usr/bin/rustshot", "755"],
-  ["installer/debian/io.github.rustshot.desktop", "usr/share/applications/io.github.rustshot.desktop", "644"],
-  ["installer/debian/io.github.rustshot.metainfo.xml", "usr/share/metainfo/io.github.rustshot.metainfo.xml", "644"],
-  ["assets/tray/rustshot-16.png", "usr/share/icons/hicolor/16x16/apps/rustshot.png", "644"],
-  ["assets/tray/rustshot-24.png", "usr/share/icons/hicolor/24x24/apps/rustshot.png", "644"],
-  ["assets/tray/rustshot-32.png", "usr/share/icons/hicolor/32x32/apps/rustshot.png", "644"],
-  ["assets/tray/rustshot-48.png", "usr/share/icons/hicolor/48x48/apps/rustshot.png", "644"],
-  ["assets/tray/rustshot-64.png", "usr/share/icons/hicolor/64x64/apps/rustshot.png", "644"],
-  ["assets/tray/rustshot-128.png", "usr/share/icons/hicolor/128x128/apps/rustshot.png", "644"],
-  ["assets/tray/rustshot-256.png", "usr/share/icons/hicolor/256x256/apps/rustshot.png", "644"],
-  ["README.md", "usr/share/doc/rustshot/README.md", "644"],
-  ["LICENSE-MIT.md", "usr/share/doc/rustshot/LICENSE-MIT.md", "644"],
-]

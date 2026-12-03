@@ -229,19 +229,3 @@ pub const UPDATE_NET_ERROR: Text = Text {
     zh: "{}（{}）",
     en: "{} ({})",
 };
-
-#[cfg(target_os = "linux")]
-pub const OPENED_THE_RELEASE_PAGE: Text = Text {
-    zh: "已在浏览器中打开下载页面",
-    en: "Opened the release page in your browser",
-};
-
-pub const LINUX_UPDATE_VIA_PACKAGE: Text = Text {
-    zh: "Linux 版请通过 apt / .deb 升级，或从发布页下载新的安装包",
-    en: "On Linux, update through apt / the .deb, or download the new package from the release page",
-};
-
-pub const OPEN_DOWNLOAD_PAGE: Text = Text {
-    zh: "打开下载页面",
-    en: "Open download page",
-};

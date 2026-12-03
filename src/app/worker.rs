@@ -1,7 +1,6 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, OnceLock};
 
-#[cfg(windows)]
 pub use crate::platform::ipc::mutex_exists;
 pub use crate::platform::ipc::{forward_to_running, instance_exists, release_instance};
 
@@ -21,7 +20,6 @@ pub enum WorkerEvent {
 
     CheckUpdate,
 
-    #[cfg(windows)]
     ThemeChanged,
     Quit,
 }

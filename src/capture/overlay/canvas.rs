@@ -16,12 +16,8 @@ impl Session {
                 self.created.elapsed().as_millis()
             ));
             self.stage = 1;
-            if crate::capture::overlay_fullscreen() {
-                // 全屏属性在窗口创建时可能因为窗口尚未映射而丢失，这里补一次。
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
-            }
             ctx.request_repaint();
-        } else if self.fix_tries < 4 && !crate::capture::overlay_fullscreen() {
+        } else if self.fix_tries < 4 {
             let ok = crate::platform::shell::force_rect_by_title(&self.title, self.monitor);
             self.fix_tries += 1;
             if ok {
@@ -262,9 +258,6 @@ impl Session {
         } else if self.stage == 1 {
             self.stage = 2;
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            if crate::capture::overlay_fullscreen() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
-            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             ctx.request_repaint_of(egui::ViewportId::ROOT);
             let (fs, inner) = ctx.input(|i| {

@@ -52,16 +52,9 @@ pub(crate) enum CaptureKind {
 pub(crate) struct PendingCapture {
     pub(crate) kind: CaptureKind,
     pub(crate) since: std::time::Instant,
-    /// 首次观察到面板已 unmap 的时刻；X11 下还要再等合成器重绘。
-    pub(crate) unmapped_at: Option<std::time::Instant>,
 }
 
-/// unmap 之后 Mutter 会把窗口做一次淡出（面板已提前设为全透明，不会留下残影）；
-/// 这里等的是焦点转移和顶栏重绘。
-const COMPOSITOR_SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
-
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) enum Install {
     Idle,
     Downloading { got: u64, total: u64 },
@@ -70,7 +63,6 @@ pub(crate) enum Install {
     Failed(String),
 }
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) enum InstallEvent {
     Progress(u64, u64),
     Verifying,
@@ -96,9 +88,6 @@ pub struct App {
 
     pub(crate) quitting: bool,
 
-    /// Linux 上由 --capture / --full 启动时，交付完结果就退出（GNOME 没有托盘）。
-    pub(crate) quit_after_capture: bool,
-
     pub(crate) overlay_started: Option<std::time::Instant>,
 
     pub(crate) serial: u64,
@@ -120,9 +109,6 @@ pub struct App {
     pub(crate) theme_pref: crate::theme::Preference,
 
     pub(crate) lang_pref: crate::config::i18n::Preference,
-
-    #[cfg(target_os = "linux")]
-    pub(crate) theme_tick: std::time::Instant,
 
     pub(crate) update: UpdateStatus,
 
@@ -163,7 +149,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, start: Start, quit_after_capture: bool) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, start: Start) -> Self {
         let _ = UI_CTX.set(cc.egui_ctx.clone());
         crate::config::fonts::install_egui_font(&cc.egui_ctx);
         let cfg = crate::config::Config::load();
@@ -257,7 +243,6 @@ impl App {
             menu,
             start: Some(start),
             quitting: false,
-            quit_after_capture,
             overlay_started: None,
             serial: 0,
             panel_park,
@@ -277,8 +262,6 @@ impl App {
             panel_hidden: !matches!(start, Start::Panel),
             restore_panel: false,
             pending_capture: None,
-            #[cfg(target_os = "linux")]
-            theme_tick: std::time::Instant::now(),
         }
     }
 
@@ -286,21 +269,13 @@ impl App {
         self.tray.is_some()
     }
 
-    /// 等面板真正从屏幕上消失（X11 能查映射状态，其它平台用计时兜底）再抓屏。
+    /// 面板未能隐藏（停靠失败）时，等一小段时间再抓屏，避免把面板截进画面。
     pub(crate) fn poll_pending_capture(&mut self, ctx: &egui::Context) {
-        let unmapped = self.panel_unmapped();
         let Some(pending) = self.pending_capture.as_mut() else {
             return;
         };
         let waited = pending.since.elapsed();
-        let ready = if unmapped {
-            let at = *pending
-                .unmapped_at
-                .get_or_insert_with(std::time::Instant::now);
-            at.elapsed() >= COMPOSITOR_SETTLE
-        } else {
-            waited >= std::time::Duration::from_millis(400)
-        };
+        let ready = waited >= std::time::Duration::from_millis(400);
         if ready {
             let Some(pending) = self.pending_capture.take() else {
                 return;
@@ -320,18 +295,7 @@ impl App {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    fn panel_unmapped(&self) -> bool {
-        crate::platform::linux::is_x11_session()
-            && !crate::platform::x11::window_viewable(panel_title()).unwrap_or(false)
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn panel_unmapped(&self) -> bool {
-        false
-    }
-
-    /// 截图结束后把为此临时隐藏的面板放回来（一次性截图会直接退出）。
+    /// 截图结束后把为此临时隐藏的面板放回来。
     pub(crate) fn maybe_restore_panel(&mut self, ctx: &egui::Context) {
         if !self.restore_panel {
             return;
@@ -340,17 +304,6 @@ impl App {
         if !self.quitting {
             self.show_panel(ctx);
         }
-    }
-
-    /// 一次性截图（Linux --capture / --full）完成交付后退出进程。
-    pub(crate) fn finish_oneshot(&mut self, ctx: &egui::Context) {
-        if !self.quit_after_capture {
-            return;
-        }
-        self.quit_after_capture = false;
-        self.quitting = true;
-        crate::platform::util::log("oneshot capture finished, quitting");
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     pub(crate) fn check_update(&mut self) {
@@ -374,19 +327,13 @@ impl eframe::App for App {
                     tr(strings::HIDDEN_TO_TRAY_F1_CAPTURES_RIGHT_CLICK_THE_TRAY).to_owned();
                 crate::platform::util::log("panel close -> hidden to tray");
             } else {
-                // GNOME 默认没有托盘图标：关闭窗口就是退出。
                 self.quitting = true;
             }
         }
-        self.poll_save(ctx);
+        self.poll_save();
         self.poll_copy(ctx);
         self.poll_dir();
         self.poll_update();
-        #[cfg(target_os = "linux")]
-        if self.theme_tick.elapsed() >= std::time::Duration::from_secs(2) {
-            self.theme_tick = std::time::Instant::now();
-            self.refresh_theme(ctx);
-        }
         if self.reveal_on_update
             && !matches!(self.update, UpdateStatus::Idle | UpdateStatus::Checking)
         {

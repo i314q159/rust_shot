@@ -143,7 +143,6 @@ pub fn hint() -> Color32 {
     palette().hint
 }
 
-#[cfg(windows)]
 pub fn system_is_dark() -> bool {
     use windows::Win32::Foundation::WIN32_ERROR;
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
@@ -167,51 +166,6 @@ pub fn system_is_dark() -> bool {
         )
     };
     status == WIN32_ERROR(0) && value == 0
-}
-
-/// GNOME：读取 `color-scheme`（其次 `gtk-theme`）。菜单每帧都会问一次，
-/// 所以结果缓存 2 秒，避免反复启动 gsettings 进程。
-#[cfg(target_os = "linux")]
-pub fn system_is_dark() -> bool {
-    use std::sync::{Mutex, OnceLock};
-    use std::time::{Duration, Instant};
-
-    static CACHE: OnceLock<Mutex<(Instant, bool)>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new((Instant::now() - Duration::from_secs(30), false)));
-    let mut cached = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if cached.0.elapsed() < Duration::from_secs(2) {
-        return cached.1;
-    }
-    let dark = detect_system_dark();
-    *cached = (Instant::now(), dark);
-    dark
-}
-
-#[cfg(target_os = "linux")]
-fn gsettings_value(key: &str) -> Option<String> {
-    let out = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", key])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-#[cfg(target_os = "linux")]
-fn detect_system_dark() -> bool {
-    if let Some(scheme) = gsettings_value("color-scheme") {
-        if scheme.contains("prefer-dark") {
-            return true;
-        }
-        if scheme.contains("prefer-light") {
-            return false;
-        }
-    }
-    gsettings_value("gtk-theme")
-        .map(|theme| theme.to_ascii_lowercase().contains("dark"))
-        .unwrap_or(false)
 }
 
 pub fn apply(ctx: &egui::Context, dark: bool) {

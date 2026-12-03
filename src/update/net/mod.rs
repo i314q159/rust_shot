@@ -1,17 +1,10 @@
-#[cfg(target_os = "linux")]
-mod curl;
-#[cfg(windows)]
 mod http;
 
 use crate::config::i18n::{strings, tr, tr1, tr2};
 
 use super::*;
 
-#[cfg(target_os = "linux")]
-pub(crate) use curl::http_get;
-#[cfg(windows)]
 pub use http::download;
-#[cfg(windows)]
 pub(crate) use http::http_get;
 
 pub struct HttpResponse {

@@ -7,10 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub const CONFIG_FILE: &str = "config.toml";
 
-#[cfg(windows)]
 pub const DEFAULT_SAVE_DIR_PARAM: &str = r"%USERPROFILE%\Pictures\RustShot";
-#[cfg(target_os = "linux")]
-pub const DEFAULT_SAVE_DIR_PARAM: &str = "~/Pictures/RustShot";
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -39,34 +36,17 @@ impl Default for Config {
     }
 }
 
-#[cfg(windows)]
 pub fn path() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join(CONFIG_FILE)))
 }
 
-/// Linux 下可执行文件位于 /usr/bin，配置放在 XDG 配置目录。
-#[cfg(target_os = "linux")]
-pub fn path() -> Option<PathBuf> {
-    Some(
-        crate::platform::util::xdg_config_home()
-            .join("rustshot")
-            .join(CONFIG_FILE),
-    )
-}
-
-#[cfg(windows)]
 fn fallback_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     base.join("RustShot")
-}
-
-#[cfg(target_os = "linux")]
-fn fallback_dir() -> PathBuf {
-    crate::platform::util::xdg_config_home().join("rustshot")
 }
 
 fn fallback_path() -> PathBuf {
@@ -81,10 +61,7 @@ pub fn exists() -> bool {
 }
 
 pub fn expand_env(value: &str) -> PathBuf {
-    let expanded = expand_percent(value);
-    #[cfg(target_os = "linux")]
-    let expanded = expand_unix(&expanded);
-    PathBuf::from(expanded)
+    PathBuf::from(expand_percent(value))
 }
 
 fn expand_percent(value: &str) -> String {
@@ -115,49 +92,6 @@ fn expand_percent(value: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
-}
-
-/// 展开 `~/` 与 `$HOME` / `${XDG_CONFIG_HOME}` 这类写法。
-#[cfg(target_os = "linux")]
-fn expand_unix(value: &str) -> String {
-    let home = crate::platform::util::home_dir();
-    let mut out = String::with_capacity(value.len());
-    let mut chars = value.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '~' if out.is_empty() => out.push_str(&home.to_string_lossy()),
-            '$' => {
-                let mut name = String::new();
-                if chars.peek() == Some(&'{') {
-                    chars.next();
-                    for ch in chars.by_ref() {
-                        if ch == '}' {
-                            break;
-                        }
-                        name.push(ch);
-                    }
-                } else {
-                    while let Some(&ch) = chars.peek() {
-                        if ch.is_ascii_alphanumeric() || ch == '_' {
-                            chars.next();
-                            name.push(ch);
-                        } else {
-                            break;
-                        }
-                    }
-                }
-                match std::env::var(&name) {
-                    Ok(v) if !name.is_empty() => out.push_str(&v),
-                    _ => {
-                        out.push('$');
-                        out.push_str(&name);
-                    }
-                }
-            }
-            _ => out.push(c),
-        }
-    }
     out
 }
 

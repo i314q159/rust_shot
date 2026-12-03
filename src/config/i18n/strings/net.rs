@@ -144,15 +144,3 @@ pub const CANNOT_OPEN_A_NETWORK_SESSION: Text = Text {
     zh: "无法初始化网络会话",
     en: "cannot open a network session",
 };
-
-#[cfg(target_os = "linux")]
-pub const CANNOT_RUN_CURL: Text = Text {
-    zh: "无法运行 curl（请确认已安装 curl）：{}",
-    en: "cannot run curl (is curl installed?): {}",
-};
-
-#[cfg(target_os = "linux")]
-pub const CURL_FAILED: Text = Text {
-    zh: "curl 执行失败：{}",
-    en: "curl failed: {}",
-};
