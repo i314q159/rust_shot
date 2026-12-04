@@ -50,13 +50,6 @@ fn main() {
         }
     }
 
-    #[cfg(feature = "gpui-ui")]
-    if args.iter().any(|a| a == "--gpui") {
-        gpui_ui::run();
-        platform::util::log("gpui app loop finished");
-        return;
-    }
-
     let mut requested: Option<app::Start> = None;
     for arg in &args {
         match arg.as_str() {
@@ -74,6 +67,23 @@ fn main() {
     }
 
     let already = app::worker::instance_exists();
+
+    #[cfg(feature = "gpui-ui")]
+    if args.iter().any(|a| a == "--gpui") {
+        let (start, forward) = resolve_launch(requested, already);
+        if let Some(cmd) = forward
+            && app::worker::forward_to_running(cmd)
+        {
+            return;
+        }
+        let Some(start) = start else {
+            return;
+        };
+        gpui_ui::run(start);
+        platform::util::log("gpui app loop finished");
+        return;
+    }
+
     let (start, forward) = resolve_launch(requested, already);
     if let Some(cmd) = forward
         && app::worker::forward_to_running(cmd)

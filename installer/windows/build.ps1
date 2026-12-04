@@ -1,4 +1,5 @@
 param(
+    [switch]$Gpui,
     [switch]$NoInstall,
     [switch]$Interactive,
     [switch]$KeepAppRunning
@@ -57,13 +58,19 @@ if (-not $versionMatch.Success) {
 }
 
 $version = $versionMatch.Groups[1].Value
-Write-Host "RustShot $version"
+$variant = if ($Gpui) { 'GPUI' } else { 'egui' }
+Write-Host "RustShot $version ($variant)"
+
+$cargoArgs = @('build', '--release')
+if ($Gpui) {
+    $cargoArgs += @('--features', 'gpui-ui')
+}
 
 Push-Location $root
 try {
-    cargo build --release
+    & cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) {
-        throw 'cargo build --release 失败'
+        throw "cargo $($cargoArgs -join ' ') 失败"
     }
 }
 finally {
@@ -72,9 +79,10 @@ finally {
 
 $exe = Join-Path $root 'target\release\rust_shot.exe'
 $outputs = Join-Path $root 'outputs'
+$outputName = if ($Gpui) { 'rust_shot_gpui.exe' } else { 'rust_shot.exe' }
 New-Item -ItemType Directory -Force -Path $outputs | Out-Null
-Copy-Item -LiteralPath $exe -Destination (Join-Path $outputs 'rust_shot.exe') -Force
-Write-Host "已复制 $(Join-Path $outputs 'rust_shot.exe')"
+Copy-Item -LiteralPath $exe -Destination (Join-Path $outputs $outputName) -Force
+Write-Host "已复制 $(Join-Path $outputs $outputName)"
 
 $candidates = @(
     'ISCC.exe',
@@ -89,12 +97,20 @@ if (-not $iscc) {
     throw '找不到 ISCC.exe：请先安装 Inno Setup 6（winget install JRSoftware.InnoSetup）'
 }
 
-& $iscc (Join-Path $PSScriptRoot 'rust_shot.iss') "/DMyAppVersion=$version"
+$isccArgs = @(
+    (Join-Path $PSScriptRoot 'rust_shot.iss'),
+    "/DMyAppVersion=$version"
+)
+if ($Gpui) {
+    $isccArgs += @('/DMySetupSuffix=-GPUI', '/DMyAppArgs=--gpui')
+}
+& $iscc @isccArgs
 if ($LASTEXITCODE -ne 0) {
     throw "ISCC 编译失败（exit $LASTEXITCODE）"
 }
 
-$setup = Join-Path $outputs "RustShot-Setup-$version.exe"
+$setupName = if ($Gpui) { "RustShot-GPUI-Setup-$version.exe" } else { "RustShot-Setup-$version.exe" }
+$setup = Join-Path $outputs $setupName
 if (-not (Test-Path -LiteralPath $setup)) {
     throw "未生成 $setup"
 }
@@ -153,5 +169,6 @@ $installedExe = 'C:\Program Files\RustShot\rust_shot.exe'
 if (-not (Test-Path -LiteralPath $installedExe)) {
     throw "找不到已安装的程序：$installedExe"
 }
-Start-Process -FilePath $installedExe -ArgumentList '--tray'
-Write-Host "已启动 $installedExe（--tray）"
+$launchArgs = if ($Gpui) { @('--gpui', '--tray') } else { @('--tray') }
+Start-Process -FilePath $installedExe -ArgumentList $launchArgs
+Write-Host "已启动 $installedExe（$($launchArgs -join ' ')）"

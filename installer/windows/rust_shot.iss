@@ -3,6 +3,14 @@
   #define MyAppVersion "0.1.0"
 #endif
 
+#ifndef MySetupSuffix
+  #define MySetupSuffix ""
+#endif
+
+#ifndef MyAppArgs
+  #define MyAppArgs ""
+#endif
+
 #define MyAppName "RustShot"
 #define MyAppPublisher "i314q159"
 #define MyAppExeName "rust_shot.exe"
@@ -32,7 +40,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir=..\..\outputs
-OutputBaseFilename=RustShot-Setup-{#MyAppVersion}
+OutputBaseFilename=RustShot{#MySetupSuffix}-Setup-{#MyAppVersion}
 SetupIconFile=..\..\assets\icon\rustshot.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName} {#MyAppVersion}
@@ -64,17 +72,17 @@ Type: files; Name: "{autoprograms}\{cm:UninstallShortcut}.lnk"
 Type: files; Name: "{autoprograms}\卸载 RustShot.lnk"
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "{cm:AppComment}"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "{#MyAppArgs}"; Comment: "{cm:AppComment}"
 Name: "{group}\{cm:UninstallShortcut}"; Filename: "{uninstallexe}"; Comment: "{cm:UninstallShortcut}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "{cm:AppComment}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "{#MyAppArgs}"; Comment: "{cm:AppComment}"; Tasks: desktopicon
 
 [Registry]
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
-    ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" --tray"; \
+    ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" {#MyAppArgs} --tray"; \
     Flags: uninsdeletevalue; Tasks: startup
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:RunNow}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Parameters: "{#MyAppArgs}"; Description: "{cm:RunNow}"; Flags: nowait postinstall skipifsilent
 
 [CustomMessages]
 english.TasksGroup=Additional tasks:

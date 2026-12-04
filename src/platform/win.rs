@@ -98,13 +98,6 @@ fn normal_rect(hwnd: HWND) -> Option<PhysRect> {
     }
 }
 
-/// 让面板从桌面“消失”，但保持在屏幕坐标内继续绘制。
-///
-/// 早先的做法是把窗口挪到 (-32000, -32000)：完全在屏幕外的窗口收不到
-/// WM_PAINT，eframe 会把逻辑帧降频到 250ms 一次。截图覆盖层完全依赖
-/// 主窗口的 logic 帧来创建/显示/收尾，于是按下 Enter 后要等半秒才响应。
-/// 改用 DWM cloak：窗口仍在原位、仍以正常帧率绘制，只是不参与合成，
-/// 用户看不见，也不会被 BitBlt 截进图里。
 pub fn park_offscreen(title: &str) -> Option<Parked> {
     let hwnd = find_by_title(title)?;
     let rect = normal_rect(hwnd)?;

@@ -23,9 +23,6 @@ static UI_CTX: OnceLock<egui::Context> = OnceLock::new();
 
 pub fn request_repaint() {
     if let Some(ctx) = UI_CTX.get() {
-        // 后台线程只驱动根视口的 logic：如果恰好撞上覆盖层视口正在渲染，
-        // 无参 request_repaint() 会落到覆盖层（甚至已销毁的视口）上，根视口
-        // 不会醒来，一次性截图就会卡在复制完成的回调前无法退出。
         ctx.request_repaint_of(egui::ViewportId::ROOT);
     }
 }
@@ -41,7 +38,6 @@ pub enum Start {
     Check,
 }
 
-/// 截图前先把面板藏起来，等它真正离开屏幕再抓屏；否则冻结画面里会带上 RustShot 自己。
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum CaptureKind {
     Overlay { tool: Tool, full_frame: bool },
@@ -138,13 +134,10 @@ pub struct App {
 
     pub(crate) reveal_on_update: bool,
 
-    /// 面板当前是否已经藏起来（parked / minimized / 启动即隐藏）。
     pub(crate) panel_hidden: bool,
 
-    /// 这次截图是为了它临时隐藏了面板，截图结束要把面板恢复出来。
     pub(crate) restore_panel: bool,
 
-    /// 已隐藏面板、正在等它从屏幕上消失的截图请求。
     pub(crate) pending_capture: Option<PendingCapture>,
 }
 
@@ -269,7 +262,6 @@ impl App {
         self.tray.is_some()
     }
 
-    /// 面板未能隐藏（停靠失败）时，等一小段时间再抓屏，避免把面板截进画面。
     pub(crate) fn poll_pending_capture(&mut self, ctx: &egui::Context) {
         let Some(pending) = self.pending_capture.as_mut() else {
             return;
@@ -295,7 +287,6 @@ impl App {
         }
     }
 
-    /// 截图结束后把为此临时隐藏的面板放回来。
     pub(crate) fn maybe_restore_panel(&mut self, ctx: &egui::Context) {
         if !self.restore_panel {
             return;

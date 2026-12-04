@@ -49,7 +49,6 @@ impl App {
             }
 
             None => {
-                // 停靠失败时退回到最小化 + 隐藏；再等一小段时间后抓屏。
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
@@ -105,8 +104,6 @@ impl App {
     }
 
     pub(crate) fn begin_capture(&mut self, ctx: &egui::Context, tool: Tool, full_frame: bool) {
-        // 覆盖层还开着时不能重新抓屏：旧覆盖层会被截进新画面，看起来像两次截图叠加。
-        // 热键和托盘菜单都走这里，统一在入口拦住；先 Esc 取消当前截图才能开始新的。
         if self.session.is_some() {
             crate::platform::util::log("capture already in progress, ignoring new capture request");
             return;
@@ -115,8 +112,6 @@ impl App {
             crate::platform::util::log("capture already scheduled, ignoring new capture request");
             return;
         }
-        // 面板可见时先把它藏起来，避免截图里带上面板。Windows 通过 DWM cloak
-        // 把窗口移出合成；如果停靠失败，则等它从屏幕上消失（见 poll_pending_capture）。
         if !self.panel_hidden {
             self.restore_panel = true;
             self.hide_to_tray(ctx);

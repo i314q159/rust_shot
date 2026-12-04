@@ -10,8 +10,6 @@ fn main() {
     res.set("OriginalFilename", "rust_shot.exe");
     res.set_language(0x0804);
 
-    // GPUI（windows crate）会导入 comctl32 的 TaskDialogIndirect，需要
-    // Common-Controls v6 清单；同时把 DPI 感知写进清单。
     if std::env::var_os("CARGO_FEATURE_GPUI_UI").is_some() {
         res.set_manifest_file("assets/windows.manifest");
     }

@@ -1,8 +1,3 @@
-//! GPUI 界面层（实验分支）。
-//!
-//! 默认不参与编译；用 `cargo run --features gpui-ui -- --gpui` 启动。
-//! 这里按 egui 版现有设计重新排布主面板与对话框，复用同一套主题、文案与配置。
-
 pub(crate) mod dialogs;
 pub(crate) mod overlay;
 pub(crate) mod panel;
@@ -13,11 +8,13 @@ use gpui::{
     WindowOptions, px, size,
 };
 
-pub fn run() {
+use crate::app::Start;
+
+pub fn run(start: Start) {
     let cfg = crate::config::Config::load();
     crate::config::i18n::set(crate::config::i18n::resolve(cfg.lang));
     crate::theme::set_dark(crate::theme::resolve(cfg.theme));
-    crate::platform::util::log("starting gpui ui");
+    crate::platform::util::log(&format!("starting gpui ui, start={start:?}"));
 
     Application::new().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(470.0), px(460.0)), cx);
@@ -33,15 +30,71 @@ pub fn run() {
         };
         let opened = cx.open_window(options, |window, cx| {
             let view = cx.new(|cx| panel::Panel::new(cfg.clone(), cx));
+            view.update(cx, |panel, _| {
+                panel.window = Some(window.window_handle());
+            });
+
+            let weak = view.downgrade();
+            window.on_window_should_close(cx, move |window, cx| {
+                let Some(panel) = weak.upgrade() else {
+                    return true;
+                };
+                if panel.read(cx).has_tray() {
+                    panel.update(cx, |panel, cx| panel.hide_to_tray(window, cx));
+                    false
+                } else {
+                    cx.quit();
+                    true
+                }
+            });
+
             let focus = view.read(cx).focus_handle(cx);
             window.focus(&focus);
             view
         });
-        if opened.is_err() {
+
+        let Ok(handle) = opened else {
             crate::platform::util::log("gpui: failed to open the panel window");
             cx.quit();
             return;
-        }
+        };
         cx.activate(true);
+
+        match start {
+            Start::Panel => {}
+            Start::Tray => {
+                handle
+                    .update(cx, |panel, window, cx| panel.hide_to_tray(window, cx))
+                    .ok();
+                crate::platform::util::log("started gpui hidden in tray");
+            }
+            Start::Region => {
+                handle
+                    .update(cx, |panel, window, cx| {
+                        // 与 egui 版一致：一次性截图启动时面板全程留在托盘，
+                        // 截图结束后不自动回到前台。
+                        panel.hide_to_tray(window, cx);
+                        panel.start_capture(false, false, window, cx);
+                    })
+                    .ok();
+            }
+            Start::Full => {
+                handle
+                    .update(cx, |panel, window, cx| {
+                        panel.hide_to_tray(window, cx);
+                        panel.start_capture(true, false, window, cx);
+                    })
+                    .ok();
+            }
+            Start::Check => {
+                handle
+                    .update(cx, |panel, window, cx| {
+                        panel.hide_to_tray(window, cx);
+                        panel.reveal_on_update = true;
+                        panel.check_update(cx);
+                    })
+                    .ok();
+            }
+        }
     });
 }

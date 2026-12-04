@@ -1,25 +1,13 @@
-# 发版脚本：Cargo.toml 版本自增 → 提交 → 打 v* 标签 → 推送。
-# 推送标签会触发 .github/workflows/release.yml 构建安装包并发布 GitHub Release。
-# 用法：
-#   .\release.ps1                  # 补丁位 +1（0.1.10 → 0.1.11）
-#   .\release.ps1 -Part minor      # 0.1.10 → 0.2.0
-#   .\release.ps1 -Part major      # 0.1.10 → 1.0.0
-#   .\release.ps1 -Version 0.2.0   # 直接指定版本（可带 -rc1 后缀）
-#   .\release.ps1 -DryRun          # 只打印计划，不改文件、不提交、不推送
-
 param(
     [ValidateSet('major', 'minor', 'patch')]
     [string]$Part = 'patch',
 
-    # 直接指定版本号（1.2.3 或 1.2.3-rc1），指定后忽略 -Part。
     [string]$Version,
 
     [string]$Remote = 'origin',
 
-    # 只打印将要执行的操作。
     [switch]$DryRun,
 
-    # 工作区有未提交改动时仍然继续（默认拒绝，避免把未完成的改动排除在发版之外）。
     [switch]$AllowDirty
 )
 
@@ -46,7 +34,6 @@ function Invoke-Git {
     }
 }
 
-# 版本号唯一来源是 Cargo.toml 的 [package] 段，与 release.yml 的校验逻辑保持一致。
 function Get-PackageVersion {
     param([string]$Manifest)
     $package = [regex]::Match($Manifest, '(?ms)^\[package\]\s*(?<body>.*?)(?=^\[|\z)')
@@ -122,7 +109,6 @@ try {
         Write-Warning "工作区有未提交的改动，它们不会进入 $tag：`n$list"
     }
 
-    # git tag --list 查不到标签时不输出任何内容，直接 .Trim() 会对 $null 报错。
     $existingTag = ((& git tag --list $tag) | Out-String).Trim()
     if ($existingTag) {
         throw "标签 $tag 已存在，先确认版本号或删除旧标签"
@@ -165,8 +151,6 @@ try {
         if (-not $lockEntry.IsMatch($lock)) {
             throw 'Cargo.lock 里找不到 rust_shot 的版本记录'
         }
-        # 替换串里的 $1 紧跟版本号会组成 "$10" 这种两位数，.NET 会当成第 10 组
-        # （不存在）而原样输出，把整个 [[package]] 段写坏。用 ${1} / ${2} 明确分组。
         $lock = $lockEntry.Replace($lock, ('${1}' + $newVersion + '${2}'), 1)
         Set-Content -LiteralPath $lockPath -Value $lock -NoNewline -Encoding utf8
     }

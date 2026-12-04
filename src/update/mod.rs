@@ -95,7 +95,12 @@ pub fn asset_url(version: &str, name: &str) -> String {
 }
 
 pub fn setup_name(version: &str) -> String {
-    format!("RustShot-Setup-{version}.exe")
+    // GPUI 预览版必须安装自己的安装包，否则自更新会把 GPUI 界面换回 egui。
+    if cfg!(feature = "gpui-ui") {
+        format!("RustShot-GPUI-Setup-{version}.exe")
+    } else {
+        format!("RustShot-Setup-{version}.exe")
+    }
 }
 pub const SUMS_NAME: &str = "SHA256SUMS.txt";
 

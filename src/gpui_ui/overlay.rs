@@ -1,10 +1,3 @@
-//! 截图覆盖层（GPUI 版）：冻结画面 + 选区 + 标注工具 + 浮动工具栏。
-//!
-//! 布局与操作对齐 egui 版 `capture/overlay`：
-//! 整屏冻结画面、选区外压暗 64/255、蓝色选区框与 8 个控制点、左上角尺寸标签，
-//! 工具栏（7 个工具、S/M/L 线宽、6 色板、撤销/复制/保存/取消）。
-//! 标注的几何与导出都复用 `crate::capture::shapes`，这里只负责交互与预览合成。
-
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,11 +7,11 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyWindowHandle, App, BorderStyle, Bounds, Context, CursorStyle, Div, Edges,
-    FocusHandle, Focusable, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, PaintQuad, PathBuilder, Pixels, Render, RenderImage, Stateful,
-    StyledImage, Window, canvas, div, img, point, px, size,
+    ElementInputHandler, EntityInputHandler, FocusHandle, Focusable, Hsla, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PaintQuad, PathBuilder,
+    Pixels, Render, RenderImage, Stateful, StyledImage, UTF16Selection, Window, canvas, div, img,
+    point, px, size,
 };
-use windows::Win32::Foundation::HWND;
 
 use crate::capture::overlay::{Export, PALETTE, Tool, WIDTHS};
 use crate::capture::shapes::{self, Col, Px, Shape};
@@ -85,7 +78,6 @@ impl RectF {
         Self::new(self.x + dx, self.y + dy, self.w, self.h)
     }
 
-    /// 限制在 [0, max_w] × [0, max_h] 内，保持宽高。
     fn clamped(&self, max_w: f32, max_h: f32) -> Self {
         let w = self.w.min(max_w);
         let h = self.h.min(max_h);
@@ -95,7 +87,6 @@ impl RectF {
     }
 }
 
-/// 八个控制点的位置：左上、上、右上、右、右下、下、左下、左。
 fn handle_points(sel: RectF) -> [(f32, f32); 8] {
     let cx = sel.center_x();
     let cy = sel.y + sel.h / 2.0;
@@ -163,10 +154,10 @@ struct OverlayInit {
     hover: Option<RectF>,
     panel: gpui::WeakEntity<Panel>,
     panel_window: AnyWindowHandle,
-    panel_hwnd: Option<HWND>,
     busy: std::rc::Rc<std::cell::Cell<bool>>,
     save_dir: PathBuf,
     auto_save: bool,
+    full_sel: bool,
 }
 
 pub(super) struct Overlay {
@@ -178,7 +169,6 @@ pub(super) struct Overlay {
 
     panel: gpui::WeakEntity<Panel>,
     panel_window: AnyWindowHandle,
-    panel_hwnd: Option<HWND>,
     busy: std::rc::Rc<std::cell::Cell<bool>>,
     save_dir: PathBuf,
     auto_save: bool,
@@ -191,37 +181,135 @@ pub(super) struct Overlay {
     color: usize,
     width: f32,
 
-    /// 已提交的标注，坐标是冻结画面的物理像素。
     shapes: Vec<Shape>,
-    /// 选区内的“底图 + 标注”合成结果，用于实时预览。
     preview: Option<(RectF, Arc<RenderImage>)>,
     mosaic_seen: HashSet<(i32, i32)>,
     counter: u32,
     text_idx: Option<usize>,
+    text_cursor: usize,
+    text_anchor: Option<usize>,
+    /// 输入法组合中的字符范围（字符下标），用于下划线显示与替换。
+    ime_marked: Option<(usize, usize)>,
+    mouse: Option<(f32, f32)>,
 
     focus_handle: FocusHandle,
+}
+
+fn render_image(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
+}
+
+/// 文本按字符（而非字节）编辑，插入/删除前先换算成 UTF-8 字节偏移。
+fn byte_of_char(text: &str, char_idx: usize) -> usize {
+    text.char_indices()
+        .nth(char_idx)
+        .map(|(byte, _)| byte)
+        .unwrap_or(text.len())
+}
+
+fn text_len(shape: &Shape) -> usize {
+    match shape {
+        Shape::Text { text, .. } => text.chars().count(),
+        _ => 0,
+    }
+}
+
+/// 编辑框显示的字符串：在光标处插入 `▏`，同时给出每个字符边界在显示串中的字节偏移。
+fn caret_display(text: &str, cursor: usize) -> (String, Vec<usize>) {
+    let chars: Vec<char> = text.chars().collect();
+    let cursor = cursor.min(chars.len());
+    let mut out = String::new();
+    let mut offsets = Vec::with_capacity(chars.len() + 1);
+    for (i, ch) in chars.iter().enumerate() {
+        if i == cursor {
+            out.push('▏');
+        }
+        offsets.push(out.len());
+        out.push(*ch);
+    }
+    if cursor == chars.len() {
+        out.push('▏');
+    }
+    offsets.push(out.len());
+    (out, offsets)
+}
+
+/// 按等宽/全角近似换算鼠标横坐标落在第几个字符之间，用于点击定位光标。
+fn char_at_x(chars: &[char], dx: f32, font: f32) -> usize {
+    let mut x = 0.0;
+    for (i, ch) in chars.iter().enumerate() {
+        if *ch == '\n' {
+            x = 0.0;
+            continue;
+        }
+        let w = if ch.is_ascii() { font * 0.6 } else { font };
+        if dx < x + w * 0.5 {
+            return i;
+        }
+        x += w;
+    }
+    chars.len()
+}
+
+/// 第 `char_idx` 个字符的左边界横坐标（同一行内）。
+fn x_for_char(chars: &[char], char_idx: usize, font: f32) -> f32 {
+    let mut x = 0.0;
+    for ch in chars.iter().take(char_idx) {
+        if *ch == '\n' {
+            x = 0.0;
+        } else if !ch.is_ascii() {
+            x += font;
+        } else {
+            x += font * 0.6;
+        }
+    }
+    x
+}
+
+/// 平台输入法使用 UTF-16 下标，内部编辑使用字符下标，这里做双向换算。
+fn char_to_utf16(text: &str, char_idx: usize) -> usize {
+    text.chars()
+        .take(char_idx)
+        .map(char::len_utf16)
+        .sum::<usize>()
+}
+
+fn utf16_to_char(text: &str, utf16_idx: usize) -> usize {
+    let mut units = 0;
+    for (i, ch) in text.chars().enumerate() {
+        if units >= utf16_idx {
+            return i;
+        }
+        units += ch.len_utf16();
+    }
+    text.chars().count()
 }
 
 impl Overlay {
     fn new(init: OverlayInit, cx: &mut Context<Self>) -> Self {
         let rgba = image::RgbaImage::from_raw(init.frame.w, init.frame.h, init.frame.rgba.clone())
             .unwrap_or_else(|| image::RgbaImage::new(init.frame.w.max(1), init.frame.h.max(1)));
-        let image = Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]));
+        let image = render_image(rgba);
         let scale = init.scale.max(0.5);
+        let win_w = init.frame.w as f32 / scale;
+        let win_h = init.frame.h as f32 / scale;
+        let sel = init.full_sel.then(|| RectF::new(0.0, 0.0, win_w, win_h));
 
         Self {
-            win_w: init.frame.w as f32 / scale,
-            win_h: init.frame.h as f32 / scale,
+            win_w,
+            win_h,
             frame: init.frame,
             scale,
             image,
             panel: init.panel,
             panel_window: init.panel_window,
-            panel_hwnd: init.panel_hwnd,
             busy: init.busy,
             save_dir: init.save_dir,
             auto_save: init.auto_save,
-            sel: None,
+            sel,
             hover: init.hover,
             drag: Drag::None,
             toolbar_above: false,
@@ -233,6 +321,10 @@ impl Overlay {
             mosaic_seen: HashSet::new(),
             counter: 0,
             text_idx: None,
+            text_cursor: 0,
+            text_anchor: None,
+            ime_marked: None,
+            mouse: None,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -245,7 +337,12 @@ impl Overlay {
         (f32::from(event.position.x), f32::from(event.position.y))
     }
 
-    fn on_mouse_down(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.text_idx.is_some() {
             self.commit_text(cx);
         }
@@ -261,7 +358,12 @@ impl Overlay {
             }
             if sel.contains(p) {
                 match self.tool {
-                    Tool::Select => self.drag = Drag::Move { start: p, sel0: sel },
+                    Tool::Select => {
+                        self.drag = Drag::Move {
+                            start: p,
+                            sel0: sel,
+                        }
+                    }
                     Tool::Text => self.start_text(p, cx),
                     Tool::Number => self.push_number(p, cx),
                     _ => self.start_shape(p, cx),
@@ -284,9 +386,15 @@ impl Overlay {
         cx.notify();
     }
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let p = Self::pos_move(event);
         let p = (p.0.clamp(0.0, self.win_w), p.1.clamp(0.0, self.win_h));
+        self.mouse = Some(p);
         match self.drag {
             Drag::Select { anchor } => {
                 self.sel = Some(RectF::from_points(anchor, p));
@@ -302,7 +410,10 @@ impl Overlay {
                 let p = self.to_phys(p);
                 self.update_shape(p);
             }
-            Drag::None => return,
+            Drag::None => {
+                cx.notify();
+                return;
+            }
         }
         self.rebuild_preview();
         cx.notify();
@@ -349,29 +460,50 @@ impl Overlay {
                 _ => {}
             },
             "1" | "2" | "3" | "4" | "5" | "6" | "7" => {
-                if let Ok(index) = key.parse::<usize>() {
-                    if let Some(tool) = Tool::all().get(index.saturating_sub(1)) {
-                        self.tool = *tool;
-                        cx.notify();
-                    }
+                if let Ok(index) = key.parse::<usize>()
+                    && let Some(tool) = Tool::all().get(index.saturating_sub(1))
+                {
+                    self.tool = *tool;
+                    cx.notify();
                 }
             }
             _ => {}
         }
     }
 
-    // ------------------------------------------------------------ 标注绘制
-
     fn color(&self) -> Col {
         PALETTE[self.color.min(PALETTE.len() - 1)]
+    }
+
+    /// 与 egui 版一致：控制点显示缩放光标，选区上按工具显示移动/文本光标。
+    fn cursor_style(&self) -> CursorStyle {
+        let Some(p) = self.mouse else {
+            return CursorStyle::Crosshair;
+        };
+        if let Some(sel) = self.sel {
+            if let Some(handle) = hit_handle(sel, p, 8.0) {
+                return match handle {
+                    0 | 4 => CursorStyle::ResizeUpLeftDownRight,
+                    2 | 6 => CursorStyle::ResizeUpRightDownLeft,
+                    1 | 5 => CursorStyle::ResizeUpDown,
+                    _ => CursorStyle::ResizeLeftRight,
+                };
+            }
+            if sel.contains(p) {
+                return match self.tool {
+                    Tool::Select => CursorStyle::OpenHand,
+                    Tool::Text => CursorStyle::IBeam,
+                    _ => CursorStyle::Crosshair,
+                };
+            }
+        }
+        CursorStyle::Crosshair
     }
 
     fn to_phys(&self, p: (f32, f32)) -> Px {
         (p.0 * self.scale, p.1 * self.scale)
     }
 
-    /// 把选区“底图 + 当前标注”合成成一张小图做实时预览。
-    /// 正在输入的文字不参与合成，由 GPUI 编辑框直接显示。
     fn rebuild_preview(&mut self) {
         let Some(sel) = self.sel else {
             self.preview = None;
@@ -404,7 +536,7 @@ impl Overlay {
         } else {
             shapes::render(&self.frame, rect, &self.shapes)
         };
-        let image = Arc::new(RenderImage::new(vec![image::Frame::new(img)]));
+        let image = render_image(img);
         self.preview = Some((sel, image));
     }
 
@@ -585,6 +717,9 @@ impl Overlay {
             size,
         });
         self.text_idx = Some(self.shapes.len() - 1);
+        self.text_cursor = 0;
+        self.text_anchor = None;
+        self.ime_marked = None;
         self.drag = Drag::None;
         self.rebuild_preview();
         cx.notify();
@@ -594,6 +729,9 @@ impl Overlay {
         let Some(idx) = self.text_idx.take() else {
             return;
         };
+        self.text_cursor = 0;
+        self.text_anchor = None;
+        self.ime_marked = None;
         if let Some(Shape::Text { text, .. }) = self.shapes.get_mut(idx) {
             while text.ends_with('\n') || text.ends_with('\r') {
                 text.pop();
@@ -610,6 +748,9 @@ impl Overlay {
         let Some(idx) = self.text_idx.take() else {
             return;
         };
+        self.text_cursor = 0;
+        self.text_anchor = None;
+        self.ime_marked = None;
         if idx < self.shapes.len() {
             self.shapes.remove(idx);
         }
@@ -632,64 +773,227 @@ impl Overlay {
         };
         let key = event.keystroke.key.as_str();
         let control = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
+        let shift = event.keystroke.modifiers.shift;
         match key {
             "escape" => {
                 self.cancel_text(cx);
                 return;
             }
-            "enter" => {
+            "enter" if !shift => {
                 self.commit_text(cx);
                 return;
             }
-            "backspace" => {
-                if let Some(Shape::Text { text, .. }) = self.shapes.get_mut(idx) {
-                    text.pop();
-                }
+            "enter" => self.insert_text(idx, "\n"),
+            "backspace" => self.delete_before(idx),
+            "delete" => self.delete_after(idx),
+            "left" => {
+                let to = self.text_cursor.saturating_sub(1);
+                self.move_cursor(idx, to, shift);
             }
-            _ if control => {
-                if key == "v"
-                    && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
-                    && let Some(Shape::Text { text: buffer, .. }) = self.shapes.get_mut(idx)
-                {
-                    for ch in text.chars().filter(|ch| !ch.is_control()) {
-                        buffer.push(ch);
-                    }
-                }
+            "right" => {
+                let len = text_len(&self.shapes[idx]);
+                self.move_cursor(idx, (self.text_cursor + 1).min(len), shift);
             }
-            _ => {
-                if event.keystroke.modifiers.alt {
-                    return;
+            "home" => self.move_cursor(idx, 0, shift),
+            "end" => {
+                let len = text_len(&self.shapes[idx]);
+                self.move_cursor(idx, len, shift);
+            }
+            _ if control => match key {
+                "a" => {
+                    self.text_anchor = Some(0);
+                    self.text_cursor = text_len(&self.shapes[idx]);
                 }
-                if let Some(text) = &event.keystroke.key_char {
-                    if let Some(Shape::Text { text: buffer, .. }) = self.shapes.get_mut(idx) {
-                        for ch in text.chars().filter(|ch| !ch.is_control()) {
-                            buffer.push(ch);
+                "c" | "x" => {
+                    if let Some(text) = self.selected_text(idx) {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        if key == "x" {
+                            self.delete_selection(idx);
                         }
                     }
                 }
-            }
+                "v" => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        let filtered: String = text
+                            .chars()
+                            .filter(|ch| *ch == '\n' || !ch.is_control())
+                            .collect();
+                        self.insert_text(idx, &filtered);
+                    }
+                }
+                _ => return,
+            },
+            // 普通字符与输入法文本由平台输入处理器（WM_CHAR / WM_IME_COMPOSITION）
+            // 走 `EntityInputHandler`，这里不再用 key_char 插入，避免重复输入。
+            _ => {}
         }
         self.rebuild_preview();
         cx.notify();
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(hwnd) = self.panel_hwnd {
-            crate::platform::win::cloak_hwnd(hwnd, false);
+    fn move_cursor(&mut self, idx: usize, to: usize, extend: bool) {
+        if extend {
+            self.text_anchor.get_or_insert(self.text_cursor);
+        } else {
+            self.text_anchor = None;
         }
+        self.text_cursor = to.min(text_len(&self.shapes[idx]));
+    }
+
+    /// 当前选区的字符范围 `[start, end)`，没有选区时为 `None`。
+    fn selection(&self, idx: usize) -> Option<(usize, usize)> {
+        let anchor = self.text_anchor?;
+        let len = text_len(&self.shapes[idx]);
+        let cursor = self.text_cursor.min(len);
+        let anchor = anchor.min(len);
+        (anchor != cursor).then(|| (anchor.min(cursor), anchor.max(cursor)))
+    }
+
+    fn selected_text(&self, idx: usize) -> Option<String> {
+        let (start, end) = self.selection(idx)?;
+        let Shape::Text { text, .. } = self.shapes.get(idx)? else {
+            return None;
+        };
+        Some(text.chars().skip(start).take(end - start).collect())
+    }
+
+    fn delete_selection(&mut self, idx: usize) -> bool {
+        let Some((start, end)) = self.selection(idx) else {
+            return false;
+        };
+        if let Some(Shape::Text { text, .. }) = self.shapes.get_mut(idx) {
+            let byte_start = byte_of_char(text, start);
+            let byte_end = byte_of_char(text, end);
+            text.replace_range(byte_start..byte_end, "");
+        }
+        self.text_cursor = start;
+        self.text_anchor = None;
+        self.ime_marked = None;
+        true
+    }
+
+    fn insert_text(&mut self, idx: usize, inserted: &str) {
+        self.delete_selection(idx);
+        let cursor = self.text_cursor;
+        if let Some(Shape::Text { text, .. }) = self.shapes.get_mut(idx) {
+            let byte = byte_of_char(text, cursor);
+            text.insert_str(byte, inserted);
+        }
+        self.text_cursor = cursor + inserted.chars().count();
+        self.text_anchor = None;
+        self.ime_marked = None;
+    }
+
+    fn delete_before(&mut self, idx: usize) {
+        if self.delete_selection(idx) {
+            return;
+        }
+        let cursor = self.text_cursor;
+        if cursor == 0 {
+            return;
+        }
+        if let Some(Shape::Text { text, .. }) = self.shapes.get_mut(idx) {
+            let end = byte_of_char(text, cursor);
+            let start = byte_of_char(text, cursor - 1);
+            text.replace_range(start..end, "");
+        }
+        self.text_cursor = cursor - 1;
+    }
+
+    fn delete_after(&mut self, idx: usize) {
+        if self.delete_selection(idx) {
+            return;
+        }
+        let cursor = self.text_cursor;
+        if let Some(Shape::Text { text, .. }) = self.shapes.get_mut(idx) {
+            let len = text.chars().count();
+            if cursor >= len {
+                return;
+            }
+            let start = byte_of_char(text, cursor);
+            let end = byte_of_char(text, cursor + 1);
+            text.replace_range(start..end, "");
+        }
+    }
+
+    /// 编辑框左上角（逻辑坐标），点击定位与输入法候选窗共用。
+    fn editor_origin(&self, pos: (f32, f32)) -> (f32, f32) {
+        let px_pos = (pos.0 / self.scale, pos.1 / self.scale);
+        (
+            (px_pos.0 - 4.0).min(self.win_w - 244.0).max(4.0),
+            (px_pos.1 - 4.0).min(self.win_h - 48.0).max(4.0),
+        )
+    }
+
+    /// 用平台输入（WM_CHAR / 输入法）替换编辑中的文本。
+    /// `range_utf16` 为空时依次使用输入法组合范围、选区、光标。
+    fn replace_editing(
+        &mut self,
+        range_utf16: Option<std::ops::Range<usize>>,
+        new_text: &str,
+        new_selected: Option<std::ops::Range<usize>>,
+        mark: bool,
+    ) {
+        let Some(idx) = self.text_idx else {
+            return;
+        };
+        let (start, end) = {
+            let Some(Shape::Text { text, .. }) = self.shapes.get(idx) else {
+                return;
+            };
+            match range_utf16 {
+                Some(range) => (
+                    utf16_to_char(text, range.start),
+                    utf16_to_char(text, range.end),
+                ),
+                None => self
+                    .ime_marked
+                    .or_else(|| self.selection(idx))
+                    .unwrap_or((self.text_cursor, self.text_cursor)),
+            }
+        };
+        let inserted = new_text.chars().count();
+        if let Some(Shape::Text { text, .. }) = self.shapes.get_mut(idx) {
+            let byte_start = byte_of_char(text, start);
+            let byte_end = byte_of_char(text, end);
+            text.replace_range(byte_start..byte_end, new_text);
+        }
+        let caret = match new_selected {
+            Some(range) => start + utf16_to_char(new_text, range.end),
+            None => start + inserted,
+        };
+        self.text_cursor = caret.min(start + inserted);
+        self.text_anchor = None;
+        self.ime_marked = if mark && inserted > 0 {
+            Some((start, start + inserted))
+        } else {
+            None
+        };
+        self.rebuild_preview();
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.busy.set(false);
-        let _ = self.panel.update(cx, |panel, cx| {
-            panel.capturing_done();
-            cx.notify();
-        });
-        let _ = self.panel_window.update(cx, |_, window, _| window.activate_window());
+        let restore = self
+            .panel
+            .update(cx, |panel, cx| {
+                let restore = panel.after_capture();
+                cx.notify();
+                restore
+            })
+            .unwrap_or(false);
+        if restore {
+            let _ = self
+                .panel_window
+                .update(cx, |_, window, _| window.activate_window());
+        }
         window.remove_window();
     }
 
     fn export(&mut self, action: Export, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sel) = self.sel else {
-            return;
-        };
+        let sel = self
+            .sel
+            .unwrap_or_else(|| RectF::new(0.0, 0.0, self.win_w, self.win_h));
         let rect = PhysRect::new(
             (sel.x * self.scale).round() as i32,
             (sel.y * self.scale).round() as i32,
@@ -777,7 +1081,6 @@ impl Overlay {
         self.close(window, cx);
     }
 
-    /// 选区内的实时预览：底图 + 已提交标注的合成结果。
     fn preview_layer(&self) -> Option<AnyElement> {
         let (rect, image) = self.preview.as_ref()?;
         Some(
@@ -792,20 +1095,19 @@ impl Overlay {
         )
     }
 
-    /// 正在输入文字时的浮层编辑框（真正的编辑逻辑在 `text_key` 里）。
-    fn text_editor(&self) -> Option<AnyElement> {
+    fn text_editor(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let idx = self.text_idx?;
         let Some(Shape::Text {
-            pos, text, color, size, ..
+            pos,
+            text,
+            color,
+            size,
+            ..
         }) = self.shapes.get(idx)
         else {
             return None;
         };
-        let px_pos = (pos.0 / self.scale, pos.1 / self.scale);
-        let at = (
-            (px_pos.0 - 4.0).min(self.win_w - 244.0).max(4.0),
-            (px_pos.1 - 4.0).min(self.win_h - 48.0).max(4.0),
-        );
+        let at = self.editor_origin(*pos);
         let lum = 0.299 * color.r() as f32 + 0.587 * color.g() as f32 + 0.114 * color.b() as f32;
         let fill = if lum > 150.0 {
             gpui::rgba(0x0000_00C8)
@@ -814,13 +1116,44 @@ impl Overlay {
         };
         let font = (size / self.scale).max(8.0);
         let p = theme::palette();
+        let chars: Vec<char> = text.chars().collect();
+        let cursor = self.text_cursor.min(chars.len());
+        let (display, offsets) = caret_display(text, cursor);
+        let mut highlights: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> = Vec::new();
+        if let Some((start, end)) = self.selection(idx) {
+            highlights.push((
+                offsets[start]..offsets[end],
+                gpui::HighlightStyle {
+                    background_color: Some(selection_blue().opacity(0.45)),
+                    ..Default::default()
+                },
+            ));
+        } else if let Some((start, end)) = self.ime_marked {
+            let end = end.min(chars.len());
+            if start < end {
+                highlights.push((
+                    offsets[start]..offsets[end],
+                    gpui::HighlightStyle {
+                        underline: Some(gpui::UnderlineStyle {
+                            thickness: px(1.0),
+                            color: Some(gui_theme::color(p.accent).into()),
+                            wavy: false,
+                        }),
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+        let body = gpui::StyledText::new(display).with_highlights(highlights);
+        let click_chars = chars.clone();
 
         Some(
             div()
                 .absolute()
                 .left(px(at.0))
                 .top(px(at.1))
-                .min_w(px(30.0))
+                .w(px(220.0))
+                .min_h(px(20.0))
                 .cursor(CursorStyle::IBeam)
                 .px(px(4.0))
                 .py(px(2.0))
@@ -829,10 +1162,25 @@ impl Overlay {
                 .border_1()
                 .border_color(gui_theme::color(p.accent))
                 .text_size(px(font))
+                .line_height(px(font * 1.25))
                 .text_color(gui_theme::color(*color))
                 .font_family(gui_theme::FONT)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(format!("{text}▏"))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                        cx.stop_propagation();
+                        let dx = f32::from(event.position.x) - at.0 - 4.0;
+                        let cursor = char_at_x(&click_chars, dx, font);
+                        if event.modifiers.shift {
+                            this.text_anchor.get_or_insert(this.text_cursor);
+                        } else {
+                            this.text_anchor = None;
+                        }
+                        this.text_cursor = cursor;
+                        cx.notify();
+                    }),
+                )
+                .child(body)
                 .into_any_element(),
         )
     }
@@ -976,12 +1324,10 @@ impl Overlay {
         let swatches = 6.0 * SWATCH_SLOT;
         let actions = 4.0 * ACTION_W;
         let items = 7.0 + 3.0 + 3.0 + 6.0 + 4.0;
-        // 左右边框 1px 也占布局宽度。
         PAD_X * 2.0 + 2.0 + tools + dividers + widths + swatches + actions + (items - 1.0) * GAP
     }
 
     fn toolbar_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // 拖动选区时先收起工具栏，避免鼠标移到覆盖层上方时丢失拖动事件。
         let sel = self.sel.filter(|_| matches!(self.drag, Drag::None))?;
 
         let toolbar_w = Self::toolbar_width();
@@ -991,9 +1337,7 @@ impl Overlay {
         } else {
             sel.bottom() + TOOLBAR_GAP
         };
-        y = y
-            .max(4.0)
-            .min((self.win_h - TOOLBAR_H - 4.0).max(4.0));
+        y = y.max(4.0).min((self.win_h - TOOLBAR_H - 4.0).max(4.0));
         let x = (sel.center_x() - toolbar_w / 2.0)
             .max(8.0)
             .min((self.win_w - toolbar_w - 8.0).max(8.0));
@@ -1045,30 +1389,38 @@ impl Overlay {
             row = row.child(self.swatch(index, gui_theme::color(*color).into(), cx));
         }
         row = row.child(toolbar_divider());
-        row.child(action_button(tr(strings::UNDO), false, cx.listener(
-            |this, _: &MouseDownEvent, _window, cx| {
+        row.child(action_button(
+            tr(strings::UNDO),
+            false,
+            cx.listener(|this, _: &MouseDownEvent, _window, cx| {
                 cx.stop_propagation();
                 this.undo(cx);
-            },
-        )))
-        .child(action_button(tr(strings::COPY), true, cx.listener(
-            |this, _: &MouseDownEvent, window, cx| {
+            }),
+        ))
+        .child(action_button(
+            tr(strings::COPY),
+            true,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 this.export(Export::Copy, window, cx);
-            },
-        )))
-        .child(action_button(tr(strings::SAVE), false, cx.listener(
-            |this, _: &MouseDownEvent, window, cx| {
+            }),
+        ))
+        .child(action_button(
+            tr(strings::SAVE),
+            false,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 this.export(Export::Save, window, cx);
-            },
-        )))
-        .child(action_button(tr(strings::CANCEL), false, cx.listener(
-            |this, _: &MouseDownEvent, window, cx| {
+            }),
+        ))
+        .child(action_button(
+            tr(strings::CANCEL),
+            false,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 this.close(window, cx);
-            },
-        )))
+            }),
+        ))
     }
 
     fn tool_button(&self, tool: Tool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1104,7 +1456,12 @@ impl Overlay {
             .child(tool_icon(tool, icon_color))
     }
 
-    fn width_button(&self, label: &'static str, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn width_button(
+        &self,
+        label: &'static str,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let p = theme::palette();
         let active = (self.width - width).abs() < 0.01;
         div()
@@ -1138,12 +1495,7 @@ impl Overlay {
             .child(label)
     }
 
-    fn swatch(
-        &self,
-        index: usize,
-        color: Hsla,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn swatch(&self, index: usize, color: Hsla, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = theme::palette();
         let selected = self.color == index;
         let outline = if selected {
@@ -1184,14 +1536,23 @@ impl Overlay {
 }
 
 impl Panel {
-    /// 截图入口：F1 → 覆盖层；F2 → 直接整屏复制。
-    pub(super) fn start_capture(&mut self, full: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_capture(
+        &mut self,
+        direct_full: bool,
+        overlay_full: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy.get() {
             return;
         }
         self.busy.set(true);
 
-        // 先把面板从桌面合成里藏起来，避免冻结画面里带上自己。
+        if !self.hidden {
+            self.restore_after_capture = true;
+            self.hide_to_tray(window, cx);
+        }
+
         let panel_hwnd = crate::platform::win::find_by_title(crate::app::panel_title());
         if let Some(hwnd) = panel_hwnd {
             crate::platform::win::cloak_hwnd(hwnd, true);
@@ -1199,22 +1560,21 @@ impl Panel {
         std::thread::sleep(Duration::from_millis(80));
 
         let monitor = capture::monitor_at_cursor();
-        let hover_phys = if full {
+        let hover_phys = if direct_full || overlay_full {
             None
         } else {
             capture::window_rect_at_cursor()
         };
         let frame = capture::capture(monitor);
 
-        if full {
-            if let Some(hwnd) = panel_hwnd {
-                crate::platform::win::cloak_hwnd(hwnd, false);
+        if direct_full {
+            let restore = self.after_capture();
+            if restore {
+                window.activate_window();
             }
-            window.activate_window();
             match frame {
                 Some(frame) => self.copy_full_frame(frame, cx),
                 None => {
-                    self.capturing_done();
                     self.status = tr(strings::CAPTURE_FAILED_CANNOT_READ_THE_SCREEN).to_owned();
                     cx.notify();
                 }
@@ -1223,11 +1583,10 @@ impl Panel {
         }
 
         let Some(frame) = frame else {
-            if let Some(hwnd) = panel_hwnd {
-                crate::platform::win::cloak_hwnd(hwnd, false);
+            let restore = self.after_capture();
+            if restore {
+                window.activate_window();
             }
-            window.activate_window();
-            self.capturing_done();
             self.status = tr(strings::CAPTURE_FAILED_CANNOT_READ_THE_SCREEN).to_owned();
             cx.notify();
             return;
@@ -1285,10 +1644,10 @@ impl Panel {
             hover,
             panel: cx.weak_entity(),
             panel_window: window.window_handle(),
-            panel_hwnd,
             busy: self.busy.clone(),
             save_dir: self.save_dir.clone(),
             auto_save: self.auto_save,
+            full_sel: overlay_full,
         };
 
         let opened = cx.open_window(options, move |window, cx| {
@@ -1300,11 +1659,10 @@ impl Panel {
 
         if opened.is_err() {
             crate::platform::util::log("gpui: failed to open the capture overlay window");
-            if let Some(hwnd) = panel_hwnd {
-                crate::platform::win::cloak_hwnd(hwnd, false);
+            let restore = self.after_capture();
+            if restore {
+                window.activate_window();
             }
-            window.activate_window();
-            self.capturing_done();
             self.status = tr(strings::COULD_NOT_CREATE_THE_CAPTURE_OVERLAY_TRY_AGAIN).to_owned();
             cx.notify();
         }
@@ -1355,7 +1713,7 @@ impl Panel {
         cx.notify();
     }
 
-    fn capturing_done(&mut self) {
+    pub(super) fn capturing_done(&mut self) {
         self.busy.set(false);
     }
 }
@@ -1363,15 +1721,149 @@ impl Panel {
 impl Drop for Overlay {
     fn drop(&mut self) {
         self.busy.set(false);
-        if let Some(hwnd) = self.panel_hwnd {
-            crate::platform::win::cloak_hwnd(hwnd, false);
-        }
     }
 }
 
 impl Focusable for Overlay {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+/// 让平台的 WM_CHAR 与输入法组合文本进入覆盖层文字工具。
+impl EntityInputHandler for Overlay {
+    fn text_for_range(
+        &mut self,
+        range_utf16: std::ops::Range<usize>,
+        adjusted_range: &mut Option<std::ops::Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let idx = self.text_idx?;
+        let Shape::Text { text, .. } = self.shapes.get(idx)? else {
+            return None;
+        };
+        let start = utf16_to_char(text, range_utf16.start);
+        let end = utf16_to_char(text, range_utf16.end);
+        *adjusted_range = Some(char_to_utf16(text, start)..char_to_utf16(text, end));
+        Some(
+            text.chars()
+                .skip(start)
+                .take(end.saturating_sub(start))
+                .collect(),
+        )
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let idx = self.text_idx?;
+        let Shape::Text { text, .. } = self.shapes.get(idx)? else {
+            return None;
+        };
+        let len = text.chars().count();
+        let cursor = self.text_cursor.min(len);
+        let anchor = self.text_anchor.unwrap_or(cursor).min(len);
+        Some(UTF16Selection {
+            range: char_to_utf16(text, anchor.min(cursor))..char_to_utf16(text, anchor.max(cursor)),
+            reversed: cursor < anchor,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        let (start, end) = self.ime_marked?;
+        let idx = self.text_idx?;
+        let Shape::Text { text, .. } = self.shapes.get(idx)? else {
+            return None;
+        };
+        Some(char_to_utf16(text, start)..char_to_utf16(text, end))
+    }
+
+    fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.ime_marked = None;
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range_utf16: Option<std::ops::Range<usize>>,
+        text: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let filtered: String = text
+            .chars()
+            .filter(|ch| *ch == '\n' || !ch.is_control())
+            .collect();
+        self.replace_editing(range_utf16, &filtered, None, false);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range_utf16: Option<std::ops::Range<usize>>,
+        new_text: &str,
+        new_selected_range: Option<std::ops::Range<usize>>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.replace_editing(range_utf16, new_text, new_selected_range, true);
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: std::ops::Range<usize>,
+        _element_bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let idx = self.text_idx?;
+        let Shape::Text {
+            pos, text, size, ..
+        } = self.shapes.get(idx)?
+        else {
+            return None;
+        };
+        let font = (size / self.scale).max(8.0);
+        let chars: Vec<char> = text.chars().collect();
+        let start = utf16_to_char(text, range_utf16.start);
+        let end = utf16_to_char(text, range_utf16.end);
+        let at = self.editor_origin(*pos);
+        let left = at.0 + 4.0 + x_for_char(&chars, start, font);
+        let right = at.0 + 4.0 + x_for_char(&chars, end, font);
+        let top = at.1 + 2.0;
+        Some(Bounds::from_corners(
+            point(px(left), px(top)),
+            point(px(right.max(left + 1.0)), px(top + font * 1.25)),
+        ))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let idx = self.text_idx?;
+        let Shape::Text {
+            pos, text, size, ..
+        } = self.shapes.get(idx)?
+        else {
+            return None;
+        };
+        let font = (size / self.scale).max(8.0);
+        let chars: Vec<char> = text.chars().collect();
+        let at = self.editor_origin(*pos);
+        let dx = f32::from(position.x) - at.0 - 4.0;
+        Some(char_to_utf16(&text, char_at_x(&chars, dx, font)))
     }
 }
 
@@ -1383,7 +1875,7 @@ impl Render for Overlay {
             .size_full()
             .relative()
             .overflow_hidden()
-            .cursor(CursorStyle::Crosshair)
+            .cursor(self.cursor_style())
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(
@@ -1395,14 +1887,16 @@ impl Render for Overlay {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    this.close(window, cx);
+                    if this.text_idx.is_some() {
+                        this.commit_text(cx);
+                    } else {
+                        this.close(window, cx);
+                    }
                 }),
             )
-            .on_mouse_move(
-                cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                    this.on_mouse_move(event, window, cx);
-                }),
-            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.on_mouse_move(event, window, cx);
+            }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
@@ -1422,17 +1916,37 @@ impl Render for Overlay {
                 .size_full()
                 .object_fit(ObjectFit::Fill),
         );
+        if self.text_idx.is_some() {
+            // 在 paint 阶段注册输入处理器，接收 WM_CHAR 与输入法组合文本。
+            let entity = cx.entity();
+            let focus = self.focus_handle.clone();
+            root = root.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        window.handle_input(
+                            &focus,
+                            ElementInputHandler::new(bounds, entity.clone()),
+                            cx,
+                        );
+                    },
+                )
+                .absolute()
+                .left(px(0.0))
+                .top(px(0.0))
+                .w(px(1.0))
+                .h(px(1.0)),
+            );
+        }
         root = root.children(self.dim_layer());
         root = root.children(self.preview_layer());
         root = root.children(self.selection_layer());
         root = root.children(self.hint());
         root = root.children(self.toolbar_layer(cx));
-        root = root.children(self.text_editor());
+        root = root.children(self.text_editor(cx));
         root
     }
 }
-
-// ---------------------------------------------------------------- 工具栏零件
 
 fn toolbar_divider() -> AnyElement {
     let p = theme::palette();
@@ -1574,6 +2088,7 @@ fn draw_tool_icon(window: &mut Window, bounds: Bounds<Pixels>, tool: Tool, color
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn arrow_head(
     window: &mut Window,
     x: f32,
@@ -1591,8 +2106,6 @@ fn arrow_head(
     line(window, x, y, bx + nx, by + ny, stroke, color);
     line(window, x, y, bx - nx, by - ny, stroke, color);
 }
-
-// ---------------------------------------------------------------- 低层绘制
 
 fn line(window: &mut Window, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: Hsla) {
     let mut builder = PathBuilder::stroke(px(width));
@@ -1636,15 +2149,7 @@ fn stroke_circle(window: &mut Window, cx: f32, cy: f32, radius: f32, width: f32,
     }
 }
 
-fn fill_rect(
-    window: &mut Window,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    radius: f32,
-    color: Hsla,
-) {
+fn fill_rect(window: &mut Window, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Hsla) {
     window.paint_quad(PaintQuad {
         bounds: Bounds::new(point(px(x), px(y)), size(px(w), px(h))),
         corner_radii: gpui::Corners::all(px(radius)),
@@ -1674,4 +2179,81 @@ fn stroke_rect(
         border_color: color,
         border_style: BorderStyle::Solid,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        byte_of_char, caret_display, char_at_x, char_to_utf16, text_len, utf16_to_char, x_for_char,
+    };
+    use crate::capture::shapes::Shape;
+
+    #[test]
+    fn byte_offsets_are_character_based() {
+        assert_eq!(byte_of_char("abc", 0), 0);
+        assert_eq!(byte_of_char("abc", 2), 2);
+        assert_eq!(byte_of_char("abc", 3), 3);
+        assert_eq!(byte_of_char("abc", 99), 3);
+        assert_eq!(byte_of_char("中文", 1), 3);
+        assert_eq!(byte_of_char("中文", 2), 6);
+    }
+
+    #[test]
+    fn text_len_counts_characters_not_bytes() {
+        let shape = Shape::Text {
+            pos: (0.0, 0.0),
+            text: "a中b".to_owned(),
+            color: egui::Color32::BLACK,
+            size: 16.0,
+        };
+        assert_eq!(text_len(&shape), 3);
+    }
+
+    #[test]
+    fn caret_display_keeps_character_boundaries() {
+        let (text, offsets) = caret_display("abcd", 2);
+        assert_eq!(text, "ab▏cd");
+        assert_eq!(offsets, vec![0, 1, 5, 6, 7]);
+
+        let (text, offsets) = caret_display("abcd", 0);
+        assert_eq!(text, "▏abcd");
+        assert_eq!(offsets, vec![3, 4, 5, 6, 7]);
+
+        let (text, offsets) = caret_display("abcd", 4);
+        assert_eq!(text, "abcd▏");
+        assert_eq!(offsets, vec![0, 1, 2, 3, 7]);
+    }
+
+    #[test]
+    fn utf16_conversion_round_trips_bmp_and_surrogates() {
+        assert_eq!(char_to_utf16("abc", 2), 2);
+        assert_eq!(char_to_utf16("中文", 1), 1);
+        assert_eq!(utf16_to_char("中文", 1), 1);
+        // 😀 占两个 UTF-16 单元。
+        let emoji = "a😀b";
+        assert_eq!(char_to_utf16(emoji, 2), 3);
+        assert_eq!(utf16_to_char(emoji, 3), 2);
+        assert_eq!(utf16_to_char(emoji, 4), 3);
+    }
+
+    #[test]
+    fn x_for_char_resets_on_newline() {
+        let chars: Vec<char> = "ab\ncd".chars().collect();
+        assert_eq!(x_for_char(&chars, 1, 10.0), 6.0);
+        assert_eq!(x_for_char(&chars, 4, 10.0), 6.0);
+    }
+
+    #[test]
+    fn click_position_uses_half_and_full_width_glyphs() {
+        let ascii: Vec<char> = "abc".chars().collect();
+        assert_eq!(char_at_x(&ascii, -5.0, 10.0), 0);
+        assert_eq!(char_at_x(&ascii, 2.0, 10.0), 0);
+        assert_eq!(char_at_x(&ascii, 4.0, 10.0), 1);
+        assert_eq!(char_at_x(&ascii, 100.0, 10.0), 3);
+
+        let cjk: Vec<char> = "中文".chars().collect();
+        assert_eq!(char_at_x(&cjk, 4.0, 10.0), 0);
+        assert_eq!(char_at_x(&cjk, 6.0, 10.0), 1);
+        assert_eq!(char_at_x(&cjk, 20.0, 10.0), 2);
+    }
 }

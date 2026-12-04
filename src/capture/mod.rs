@@ -19,9 +19,7 @@ impl PhysRect {
 pub struct Frame {
     pub w: u32,
     pub h: u32,
-    /// RGBA8，按行优先排列。
     pub rgba: Vec<u8>,
-    /// 这张画面左上角在桌面坐标系中的位置。
     pub origin: PhysRect,
 }
 

@@ -18,7 +18,6 @@ def run(steps: list[tuple[str, object]]) -> bytes | None:
     lib.clean_saved()
     exe = lib.stage(lib.default_config())
     lib.start(exe, "--capture")
-    # 覆盖层先隐藏创建、首帧后才显示；不等它真正可见就拖拽，选区尺寸会跑偏。
     if lib.wait_overlay() is None:
         lib.stop_apps()
         return None

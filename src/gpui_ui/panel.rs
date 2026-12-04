@@ -1,27 +1,24 @@
-//! GPUI 版主面板：完整复刻 egui 版 `ui/panel` 的界面排布。
-//!
-//! 布局顺序：菜单栏 → 可滚动主体（标题 / 两个大按钮 / 保存目录 / 提示卡片 / 状态）→ 底栏。
-//! 视觉沿用 `crate::theme` 的调色板与 `crate::config::i18n` 的文案。
-
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent,
-    Pixels, Point, Render, ScrollHandle, SharedString, Stateful, Window, anchored, deferred, div,
-    point, px,
+    AnyElement, AnyWindowHandle, App, Context, Div, FocusHandle, Focusable, FontWeight,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
+    Window, anchored, deferred, div, point, px,
 };
 
+use crate::app::worker::{Worker, WorkerEvent};
 use crate::app::{APP_VERSION, Install, InstallEvent};
 use crate::config::i18n::{self, Preference as LangPref, strings, tr, tr1};
 use crate::config::proxy::Proxy;
-use crate::update::{self, AutoUpdate, Status as UpdateStatus};
 use crate::theme;
+use crate::ui::tray::{MenuHandles, build_tray};
+use crate::update::{self, AutoUpdate, Status as UpdateStatus};
 
 use super::theme as gui_theme;
-
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Dialog {
@@ -49,6 +46,17 @@ pub(super) enum Action {
     Releases,
     ProxyDialog,
     LicenseDialog,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum External {
+    CaptureRegion,
+    CaptureFullOverlay,
+    CaptureFull,
+    ShowPanel,
+    CheckUpdate,
+    ThemeChanged,
+    Quit,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,18 +90,51 @@ pub(super) struct Panel {
 
     dir_rx: Option<Receiver<Option<PathBuf>>>,
 
-    /// 截图进行中标记。覆盖层通过 `Rc<Cell<_>>` 共享，窗口意外关闭时也能复位。
     pub(super) busy: std::rc::Rc<std::cell::Cell<bool>>,
 
     pub(super) license_scroll: ScrollHandle,
     focus_handle: FocusHandle,
     pub(super) host_focus: FocusHandle,
     pub(super) port_focus: FocusHandle,
+
+    pub(super) window: Option<AnyWindowHandle>,
+    tray: Option<tray_icon::TrayIcon>,
+    tray_menu: Option<MenuHandles>,
+    menu_events: Arc<Mutex<Vec<muda::MenuId>>>,
+    tray_events: Arc<Mutex<Vec<tray_icon::TrayIconEvent>>>,
+    worker: Worker,
+    pub(super) hidden: bool,
+    pub(super) restore_after_capture: bool,
+    pub(super) reveal_on_update: bool,
+    parked: Option<crate::platform::win::Parked>,
 }
 
 impl Panel {
     pub(super) fn new(cfg: crate::config::Config, cx: &mut Context<Self>) -> Self {
-        Self {
+        let worker = Worker::spawn();
+        let (tray, tray_menu) = build_tray();
+        let menu_events: Arc<Mutex<Vec<muda::MenuId>>> = Arc::new(Mutex::new(Vec::new()));
+        let tray_events: Arc<Mutex<Vec<tray_icon::TrayIconEvent>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        {
+            let queue = menu_events.clone();
+            muda::MenuEvent::set_event_handler(Some(move |ev: muda::MenuEvent| {
+                if let Ok(mut q) = queue.lock() {
+                    q.push(ev.id);
+                }
+            }));
+            let queue = tray_events.clone();
+            tray_icon::TrayIconEvent::set_event_handler(Some(
+                move |ev: tray_icon::TrayIconEvent| {
+                    if let Ok(mut q) = queue.lock() {
+                        q.push(ev);
+                    }
+                },
+            ));
+        }
+        crate::platform::util::log(&format!("gpui panel created, tray={}", tray.is_some()));
+
+        let panel = Self {
             theme_pref: cfg.theme,
             lang_pref: cfg.lang,
             save_dir: cfg.save_dir,
@@ -128,7 +169,176 @@ impl Panel {
             focus_handle: cx.focus_handle(),
             host_focus: cx.focus_handle(),
             port_focus: cx.focus_handle(),
+            window: None,
+            tray,
+            tray_menu,
+            menu_events,
+            tray_events,
+            worker,
+            hidden: false,
+            restore_after_capture: false,
+            reveal_on_update: false,
+            parked: None,
+        };
+
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                let Ok((action, handle)) =
+                    this.update(cx, |panel, _| (panel.take_external(), panel.window))
+                else {
+                    break;
+                };
+                let (Some(action), Some(handle)) = (action, handle) else {
+                    continue;
+                };
+                let Some(window) = handle.downcast::<Panel>() else {
+                    continue;
+                };
+                if window
+                    .update(cx, |panel, window, cx| {
+                        panel.apply_external(action, window, cx);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        panel
+    }
+
+    fn take_external(&mut self) -> Option<External> {
+        let mut action = None;
+
+        while let Ok(ev) = self.worker.rx.try_recv() {
+            let next = match ev {
+                WorkerEvent::CaptureRegion => External::CaptureRegion,
+                WorkerEvent::CaptureFullOverlay => External::CaptureFullOverlay,
+                WorkerEvent::CaptureFull => External::CaptureFull,
+                WorkerEvent::ShowPanel => External::ShowPanel,
+                WorkerEvent::CheckUpdate => External::CheckUpdate,
+                WorkerEvent::ThemeChanged => External::ThemeChanged,
+                WorkerEvent::Quit => External::Quit,
+            };
+            action = Some(next);
         }
+
+        let ids = self
+            .menu_events
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default();
+        let tray_events = self
+            .tray_events
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default();
+
+        if let Some(m) = &self.tray_menu {
+            for id in ids {
+                if id == m.region.id() {
+                    action = Some(External::CaptureRegion);
+                } else if id == m.full.id() {
+                    action = Some(External::CaptureFullOverlay);
+                } else if id == m.panel.id() {
+                    action = Some(External::ShowPanel);
+                } else if id == m.quit.id() {
+                    action = Some(External::Quit);
+                }
+            }
+        }
+        for ev in tray_events {
+            if let tray_icon::TrayIconEvent::Click {
+                button: tray_icon::MouseButton::Left,
+                button_state: tray_icon::MouseButtonState::Up,
+                ..
+            } = ev
+            {
+                action = Some(External::CaptureRegion);
+            }
+        }
+
+        if action.is_none()
+            && self.reveal_on_update
+            && !matches!(self.update, UpdateStatus::Idle | UpdateStatus::Checking)
+        {
+            self.reveal_on_update = false;
+            action = Some(External::ShowPanel);
+        }
+        action
+    }
+
+    fn apply_external(&mut self, action: External, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            External::CaptureRegion => self.start_capture(false, false, window, cx),
+            External::CaptureFullOverlay => self.start_capture(false, true, window, cx),
+            External::CaptureFull => self.start_capture(true, false, window, cx),
+            External::ShowPanel => self.show_panel(window, cx),
+            External::CheckUpdate => {
+                self.show_panel(window, cx);
+                self.check_update(cx);
+            }
+            External::ThemeChanged => {
+                let dark = theme::resolve(self.theme_pref);
+                theme::set_dark(dark);
+                cx.notify();
+            }
+            External::Quit => cx.quit(),
+        }
+    }
+
+    pub(super) fn has_tray(&self) -> bool {
+        self.tray.is_some()
+    }
+
+    pub(super) fn hide_to_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hidden {
+            return;
+        }
+        self.hidden = true;
+        match crate::platform::shell::park_offscreen(crate::app::panel_title()) {
+            Some(parked) => {
+                self.parked = Some(parked);
+                crate::platform::util::log("gpui panel parked off screen");
+            }
+            None => {
+                window.minimize_window();
+                crate::platform::util::log("gpui panel minimize fallback");
+            }
+        }
+        self.status = tr(strings::HIDDEN_TO_TRAY_F1_CAPTURES_RIGHT_CLICK_THE_TRAY).to_owned();
+        cx.notify();
+    }
+
+    pub(super) fn show_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(parked) = self.parked.take() {
+            crate::platform::shell::unpark(crate::app::panel_title(), parked);
+        }
+        self.hidden = false;
+        window.activate_window();
+        cx.notify();
+    }
+
+    pub(super) fn after_capture(&mut self) -> bool {
+        self.capturing_done();
+        let restore = self.restore_after_capture;
+        self.restore_after_capture = false;
+        if restore {
+            if let Some(parked) = self.parked.take() {
+                crate::platform::shell::unpark(crate::app::panel_title(), parked);
+            } else if let Some(hwnd) =
+                crate::platform::win::find_by_title(crate::app::panel_title())
+            {
+                crate::platform::win::cloak_hwnd(hwnd, false);
+            }
+            self.hidden = false;
+        }
+        restore
     }
 
     pub(super) fn persist(&self) {
@@ -156,7 +366,16 @@ impl Panel {
         self.lang_pref = pref;
         i18n::set(i18n::resolve(pref));
         self.persist();
-        window.set_window_title(&crate::app::panel_title());
+        window.set_window_title(crate::app::panel_title());
+        if let Some(m) = &self.tray_menu {
+            m.region.set_text(tr(strings::REGION_CAPTURE));
+            m.full.set_text(tr(strings::FULL_SCREEN));
+            m.panel.set_text(tr(strings::SHOW_PANEL));
+            m.quit.set_text(tr(strings::QUIT));
+        }
+        if let Some(tray) = &self.tray {
+            let _ = tray.set_tooltip(Some(tr(strings::RUSTSHOT)));
+        }
         self.status = tr1(strings::LANGUAGE, i18n::lang().label());
         cx.notify();
     }
@@ -249,19 +468,27 @@ impl Panel {
                         match rx.try_recv() {
                             Ok(status) => {
                                 this.update_rx = None;
+                                let silent = this.auto_update == AutoUpdate::Silent
+                                    && matches!(status, UpdateStatus::Newer(_));
                                 this.status = match &status {
                                     UpdateStatus::Latest(v) => {
                                         tr1(strings::UP_TO_DATE_GITHUB_LATEST_V, v)
                                     }
-                                    UpdateStatus::Newer(rel) => {
-                                        tr1(strings::NEW_VERSION_V, &rel.version)
-                                    }
-                                    UpdateStatus::Failed(e) => {
-                                        tr1(strings::UPDATE_CHECK_FAILED, e)
-                                    }
+                                    UpdateStatus::Newer(rel) if silent => tr1(
+                                        strings::NEW_VERSION_V_FOUND_UPDATING_SILENTLY,
+                                        &rel.version,
+                                    ),
+                                    UpdateStatus::Newer(rel) => tr1(
+                                        strings::NEW_VERSION_V_IS_AVAILABLE_SEE_THE_UPDATE_WINDOW,
+                                        &rel.version,
+                                    ),
+                                    UpdateStatus::Failed(e) => tr1(strings::UPDATE_CHECK_FAILED, e),
                                     _ => String::new(),
                                 };
                                 this.update = status;
+                                if silent {
+                                    this.start_install(cx);
+                                }
                                 cx.notify();
                                 true
                             }
@@ -331,12 +558,13 @@ impl Panel {
                 cx.background_executor()
                     .timer(Duration::from_millis(120))
                     .await;
-                let done = this
+                let (done, launch) = this
                     .update(cx, |this, cx| {
                         let Some(rx) = &this.install_rx else {
-                            return true;
+                            return (true, false);
                         };
                         let mut finished = false;
+                        let mut launch = false;
                         loop {
                             match rx.try_recv() {
                                 Ok(InstallEvent::Progress(got, total)) => {
@@ -352,9 +580,19 @@ impl Panel {
                                 Ok(InstallEvent::Done) => {
                                     this.install = Install::Launching;
                                     finished = true;
+                                    launch = true;
                                 }
                                 Err(TryRecvError::Empty) => break,
                                 Err(TryRecvError::Disconnected) => {
+                                    if matches!(
+                                        this.install,
+                                        Install::Downloading { .. } | Install::Verifying
+                                    ) {
+                                        this.install = Install::Failed(
+                                            tr(strings::THE_UPDATE_THREAD_EXITED_UNEXPECTEDLY_2)
+                                                .to_owned(),
+                                        );
+                                    }
                                     finished = true;
                                     break;
                                 }
@@ -364,9 +602,17 @@ impl Panel {
                             this.install_rx = None;
                         }
                         cx.notify();
-                        finished
+                        (finished, launch)
                     })
-                    .unwrap_or(true);
+                    .unwrap_or((true, false));
+                if launch {
+                    crate::platform::util::log(
+                        "update: verified, quitting so the helper can install",
+                    );
+                    crate::app::worker::release_instance();
+                    let _ = cx.update(|cx| cx.quit());
+                    break;
+                }
                 if done {
                     break;
                 }
@@ -434,8 +680,8 @@ impl Panel {
 
     fn activate(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            Action::CaptureRegion => self.begin_capture(false, window, cx),
-            Action::CaptureFull => self.begin_capture(true, window, cx),
+            Action::CaptureRegion => self.start_capture(false, false, window, cx),
+            Action::CaptureFull => self.start_capture(false, true, window, cx),
             Action::OpenSaveFolder => self.open_save_folder(),
             Action::Theme(pref) => self.set_theme(pref, cx),
             Action::Language(pref) => self.set_lang(pref, window, cx),
@@ -452,11 +698,6 @@ impl Panel {
         }
     }
 
-    /// 截图入口。覆盖层在 `overlay.rs` 中实现，这里先留出调用点。
-    fn begin_capture(&mut self, full: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_capture(full, window, cx);
-    }
-
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => {
@@ -467,8 +708,8 @@ impl Panel {
                     cx.notify();
                 }
             }
-            "f1" => self.begin_capture(false, window, cx),
-            "f2" => self.begin_capture(true, window, cx),
+            "f1" => self.start_capture(false, false, window, cx),
+            "f2" => self.start_capture(false, true, window, cx),
             _ => {}
         }
     }
@@ -492,7 +733,12 @@ impl Panel {
             .child(self.version_badge(cx))
     }
 
-    fn menu_button(&self, label: &'static str, menu: Menu, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn menu_button(
+        &self,
+        label: &'static str,
+        menu: Menu,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let p = theme::palette();
         let hover = gui_theme::color(p.widget_hover);
         div()
@@ -581,7 +827,9 @@ impl Panel {
             .shadow_lg()
             .occlude();
 
-        let menu = self.menu.expect("menu_dropdown is only built while a menu is open");
+        let menu = self
+            .menu
+            .expect("menu_dropdown is only built while a menu is open");
         match menu {
             Menu::Capture => {
                 col = col
@@ -835,9 +1083,9 @@ impl Panel {
                             .text_size(px(12.0))
                             .child(path),
                     )
-                    .child(self.small_button(tr(strings::CHANGE), SmallAction::PickDir, cx))
-                    .child(self.small_button(tr(strings::OPEN), SmallAction::OpenDir, cx))
-                    .child(self.small_button(tr(strings::RESET), SmallAction::ResetDir, cx)),
+                    .child(self.small_button(tr(strings::CHANGE), SmallAction::Pick, cx))
+                    .child(self.small_button(tr(strings::OPEN), SmallAction::Open, cx))
+                    .child(self.small_button(tr(strings::RESET), SmallAction::Reset, cx)),
             )
             .child(div().h(px(6.0)))
             .child(self.checkbox(
@@ -911,7 +1159,12 @@ impl Panel {
             .into_any_element()
     }
 
-    fn small_button(&self, label: &'static str, action: SmallAction, cx: &mut Context<Self>) -> AnyElement {
+    fn small_button(
+        &self,
+        label: &'static str,
+        action: SmallAction,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = theme::palette();
         let hover = gui_theme::color(p.widget_hover);
         div()
@@ -928,22 +1181,20 @@ impl Panel {
             .hover(move |s| s.bg(hover))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
-                    match action {
-                        SmallAction::PickDir => this.pick_dir(cx),
-                        SmallAction::OpenDir => {
-                            this.open_save_folder();
-                            cx.notify();
-                        }
-                        SmallAction::ResetDir => {
-                            this.save_dir = crate::platform::util::default_save_dir();
-                            this.persist();
-                            this.status = tr1(
-                                strings::RESET_TO_THE_DEFAULT_FOLDER,
-                                this.save_dir.display(),
-                            );
-                            cx.notify();
-                        }
+                cx.listener(move |this, _: &MouseDownEvent, _window, cx| match action {
+                    SmallAction::Pick => this.pick_dir(cx),
+                    SmallAction::Open => {
+                        this.open_save_folder();
+                        cx.notify();
+                    }
+                    SmallAction::Reset => {
+                        this.save_dir = crate::platform::util::default_save_dir();
+                        this.persist();
+                        this.status = tr1(
+                            strings::RESET_TO_THE_DEFAULT_FOLDER,
+                            this.save_dir.display(),
+                        );
+                        cx.notify();
                     }
                 }),
             )
@@ -986,7 +1237,7 @@ impl Panel {
                     .justify_center()
                     .text_size(px(11.0))
                     .text_color(gpui::white())
-                    .children(checked.then(|| "✓")),
+                    .children(checked.then_some("✓")),
             )
             .child(div().text_size(px(12.5)).child(label))
             .into_any_element()
@@ -1019,6 +1270,12 @@ impl Panel {
             .flex_row()
             .items_center()
             .gap(px(8.0))
+            .children(self.tray.is_none().then(|| {
+                div()
+                    .text_size(px(11.0))
+                    .text_color(gui_theme::color(p.warn))
+                    .child(tr(strings::TRAY_UNAVAILABLE))
+            }))
             .child(
                 div()
                     .text_size(px(10.5))
@@ -1026,32 +1283,24 @@ impl Panel {
                     .child(tr1(strings::FONT, gui_theme::FONT)),
             )
             .child(div().flex_1())
-            .child(
-                button(tr(strings::HIDE_TO_TRAY)).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                        window.minimize_window();
-                        this.status =
-                            tr(strings::HIDDEN_TO_TRAY_F1_CAPTURES_RIGHT_CLICK_THE_TRAY)
-                                .to_owned();
-                        cx.notify();
-                    }),
-                ),
-            )
-            .child(
-                button(tr(strings::QUIT)).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _: &MouseDownEvent, _window, cx| cx.quit()),
-                ),
-            )
+            .child(button(tr(strings::HIDE_TO_TRAY)).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.hide_to_tray(window, cx);
+                }),
+            ))
+            .child(button(tr(strings::QUIT)).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _: &MouseDownEvent, _window, cx| cx.quit()),
+            ))
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SmallAction {
-    PickDir,
-    OpenDir,
-    ResetDir,
+    Pick,
+    Open,
+    Reset,
 }
 
 impl Focusable for Panel {
@@ -1109,4 +1358,3 @@ impl Render for HintText {
             .child(self.text.clone())
     }
 }
-

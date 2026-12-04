@@ -2,6 +2,7 @@
 
 > 分支：`gpui`（基于 `main` 的 egui 版本，GPUI 入口默认关闭）
 > 启动方式：`cargo run --features gpui-ui -- --gpui`
+> 打包方式：`.\build.ps1 -Gpui -NoInstall` → `outputs\rust_shot_gpui.exe` / `outputs\RustShot-GPUI-Setup-<版本>.exe`
 > 目标：用 GPUI 复刻 egui 版本已设计好的界面与全部操作，完全不影响原 egui 版本。
 
 ## 已完成
@@ -39,31 +40,60 @@
 - [x] 颜色/线宽切换（切换工具时自动提交正在编辑的文字）。
 - [x] 选区内的实时预览：`shapes::render` 只渲染选区范围并作为图片叠加；正在输入的文字不参与合成。
 
-### 已验证
-- [x] 面板各项交互、主题切换、语言菜单、帮助/许可证/代理/更新对话框。
-- [x] 区域选择、点选窗口、控制点、工具栏定位、Esc、Ctrl+A、暗色遮罩。
-- [x] F2 全屏截图、保存对话框取消、复制到剪贴板。
-- [x] 标注：矩形、箭头、画笔、序号、文字输入/提交，Ctrl+C 导出的 PNG 已确认包含全部标注。
-- [x] 测试脚本：`%TEMP%\rustshot_gpui_verify\`（capture/click/drag/keys/shot/winrect 等 PowerShell 脚本）。
+### 托盘 / 热键 / 单实例（2026-12-04）
+- [x] GPUI 主面板接入托盘图标与右键菜单（区域截图 / 全屏 / 显示面板 / 退出）。
+- [x] 主面板/覆盖层共用 `app::worker`：全局热键 F1、F2、Ctrl+Alt+S、Ctrl+Alt+Q 生效。
+- [x] GPUI 路径接入单实例互斥与命令行转发；`--panel` 转发后会自动取消托盘 cloak。
+- [x] 关窗隐藏到托盘（DWM cloak），`--tray` / `--capture` / `--full` 启动时面板全程留在托盘，截图结束不回到前台。
+- [x] `--check-update` 先隐藏面板，检查完成后自动恢复并显示更新对话框。
+- [x] 更新对话框补齐“静默安装新版本”开关、Silent 模式下自动下载安装、安装完成释放互斥量并退出交给 helper。
+- [x] `--apply-update` helper 重启时保留 `--gpui`。
+
+### 覆盖层修正（2026-12-04）
+- [x] **实时预览 R/B 颠倒已修复**：`render_image` 统一把 RGBA 转成 GPUI `RenderImage` 需要的 BGRA；截图确认预览中的红色矩形显示为红色。
+- [x] 无选区时 Enter / Ctrl+C 导出整屏（与 egui 一致）。
+- [x] 右键：文字编辑中提交文字，否则取消截图。
+- [x] 文字编辑：字符级光标（←/→/Home/End/Delete）、Shift+Enter 换行、Ctrl+V 按光标插入、UTF-8 字符安全删除。
+- [x] 文字选区：Shift+←/→/Home/End 扩选、Ctrl+A 全选、Ctrl+C/X 复制剪切、输入/退格替换选区；选区内蓝色高亮。
+- [x] 编辑框内点击按横坐标定位光标（半角/全角近似字宽）。
+- [x] 鼠标移到控制点/选区时显示缩放、移动、文本光标。
+- [x] F2 按钮/菜单改为打开整屏覆盖层（与 egui 一致）；CLI `--full` 与 IPC `CMD_FULL` 仍是直接整屏复制。
+
+### 构建 / 打包（2026-12-04）
+- [x] `build.ps1 -Gpui -NoInstall` 可产出 `outputs\rust_shot_gpui.exe` 与 `outputs\RustShot-GPUI-Setup-0.1.12.exe`。
+- [x] 修复 ISCC 输出名：`RustShot{#Suffix}-Setup-{version}`，GPUI 后缀才生成 `RustShot-GPUI-Setup-*`。
+- [x] 默认 `build.ps1 -NoInstall` 仍产出 `RustShot-Setup-0.1.12.exe`。
+- [x] `cargo build --release`（默认）与 `--features gpui-ui` 均通过。
+
+### 已验证（合成窗口消息，不占用真实鼠标键盘）
+- [x] 面板启动、单实例转发（第二个实例退出、首个实例取消 cloak）。
+- [x] `--tray` 启动后窗口 cloak=1；转发 `--panel` 后 cloak=0。
+- [x] WM_CLOSE 关窗后进程存活且 cloak=1。
+- [x] WM_HOTKEY 4 打开区域覆盖层，WM_HOTKEY 5 退出进程。
+- [x] `--full`：1920×1080 PNG 落盘 + 剪贴板提示。
+- [x] 覆盖层合成鼠标拖出 500×400 选区，Enter 导出得到 500×400 PNG。
+- [x] 覆盖层画红色矩形后截屏确认预览颜色正确、工具栏/选区/尺寸标签正常。
+- [x] Ctrl+S 弹出原生“另存为”对话框，确认后落盘 500×400 PNG（`RustShot_20261204_212048.png`）。
+- [x] 马赛克在彩色四象限窗口上验证：红块 `R=255 G=0 B=0`、红蓝分界块 `R=102 G=0 B=153`（平均色）、蓝块 `R=0 G=0 B=255`。
+- [x] 文字光标编辑验证：输入 `abc`、左移、插入 `x`，截图显示 `abx▏c`，导出内容为 `abxc`。
+- [x] `cargo clippy --features gpui-ui` 与默认 `cargo clippy` 均无警告。
+- [x] `cargo fmt --check` 通过；`cargo test` 通过（0 failed）。
+- [x] 默认（无 feature）与 `gpui-ui` 的 release 构建均通过。
+- [x] 文字选区冒烟：输入 `abcd` → Home → Shift+→ ×2（高亮 `ab`）→ Ctrl+X（剪贴板 `ab`，剩 `cd`）→ 点击编辑框右侧定位末尾 → 输入 `x`（`cdx`）→ Ctrl+A/C（剪贴板 `cdx`）→ 导出成功。
+- [x] `build.ps1 -Gpui -NoInstall` 端到端产出 `outputs\RustShot-GPUI-Setup-0.1.12.exe`（6.86 MB）。
 
 ## 待完成
 
 ### 已知问题
-- [ ] **实时预览颜色通道 R/B 颠倒**：导出 PNG 中标注为红色，预览中显示为蓝色（文字编辑框里的红色提交后变蓝）。导出路径正确，问题只在 `RenderImage` 预览的像素通道，需要确认 `image::Frame` 与 GPUI 纹理的通道约定并修正。
-- [ ] 马赛克只在深色窗口区域验证过，效果不可见；需在彩色区域（壁纸）验证色块平均色与覆盖率。
-- [ ] Ctrl+S 保存路径尚未完整回归（之前只测了保存对话框的取消）。
 - [ ] debug 构建下每次鼠标移动都对选区重新 `shapes::render`，大选区可能卡顿；需要做节流/脏区域或 release 下确认。
+- [x] GPUI 构建自更新改用 `RustShot-GPUI-Setup-<版本>.exe`（`cfg!(feature = "gpui-ui")`）；release.yml 同时构建/上传两个安装包，并把 `clippy --features gpui-ui` 加入质量门。
 
 ### 与 egui 版本对齐的剩余操作
-- [ ] 托盘图标与右键菜单（GPUI 主面板路径尚未接入托盘）。
-- [ ] 全局热键：F1 区域、F2 全屏、Ctrl+Alt+Q 退出。
-- [ ] 单实例 / 命令行 IPC（`worker`、`--tray`、`--capture-region` 等启动参数在 GPUI 路径的完整行为）。
-- [ ] 启动时自动检查更新与“检查更新”完整流程（对话框已有，网络流程需在 GPUI 入口验证）。
-- [ ] 覆盖层文字编辑细节：光标位置、长文本换行/滚动、点击编辑框外提交的边界情况。
-- [ ] 选区移动/缩放时已绘制标注是否跟随（当前标注固定在物理坐标，需与 egui 行为核对）。
+- [ ] 覆盖层文字编辑细节：IME 输入法、代理对/组合字符、长文本换行/滚动。
+- [ ] 选区移动/缩放时标注不跟随（已核对 egui 同样固定物理坐标，行为一致；补一次视觉确认即可）。
 - [ ] 多显示器与不同 DPI 缩放下的覆盖层/工具栏/文字尺寸回归。
-- [ ] 清理编译警告，跑一遍 `cargo clippy --features gpui-ui`。
-- [ ] 最终对照 `assets/screenshot-overlay.png` 做一次视觉回归，并确认默认（无 feature）构建完全不受影响。
+- [ ] 对照 `assets/screenshot-overlay.png` 的正式视觉回归。
+- [ ] 把 GPUI 冒烟脚本整理进 `tests/`（当前脚本在 `%TEMP%\rustshot_gpui_loop\`）。
 
 ## 备注
 - 未启用 `gpui-ui` 时，所有改动对 egui 版本无行为影响。

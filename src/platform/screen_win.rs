@@ -107,9 +107,6 @@ pub fn capture(region: PhysRect) -> Option<Frame> {
             return None;
         }
         let old = SelectObject(mem, HGDIOBJ(bmp.0));
-        // CAPTUREBLT 会让 BitBlt 走一条极慢的路径（实测 1920x1200 要 100ms+，
-        // 不带它只要 10~25ms）。代价是分层窗口（部分游戏/播放器的浮层）可能
-        // 截不到；对截图取景来说这个取舍很划算。
         let t_blit = std::time::Instant::now();
         let blit_ok = BitBlt(mem, 0, 0, w, h, Some(screen), region.x, region.y, SRCCOPY).is_ok();
         let blit_ms = t_blit.elapsed().as_millis();

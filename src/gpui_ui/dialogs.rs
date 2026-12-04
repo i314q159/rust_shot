@@ -1,11 +1,7 @@
-//! GPUI 版的三个浮动对话框：开源声明、网络代理、检查更新。
-//!
-//! egui 版用 `egui::Window`，这里改成主面板内的居中卡片，尺寸按 470px 宽的面板收敛。
-
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Window,
-    deferred, div, px, relative,
+    AnyElement, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
+    Window, deferred, div, px, relative,
 };
 
 use crate::app::{APP_VERSION, Install, LICENSE_TEXT};
@@ -46,9 +42,7 @@ impl Panel {
                             cx.notify();
                         }),
                     )
-                    .child(
-                        card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                    ),
+                    .child(card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())),
             )
             .with_priority(3)
             .into_any_element(),
@@ -162,8 +156,7 @@ impl Panel {
                                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                         LICENSE_TEXT.to_owned(),
                                     ));
-                                    this.status =
-                                        tr(strings::COPIED_TO_CLIPBOARD).to_owned();
+                                    this.status = tr(strings::COPIED_TO_CLIPBOARD).to_owned();
                                     cx.notify();
                                 }),
                             )
@@ -190,21 +183,9 @@ impl Panel {
                     .child(tr(strings::ONLY_USED_BY_THE_UPDATE_CHECK_AND_DOWNLOAD)),
             )
             .child(div().h(px(2.0)))
-            .child(self.radio_row(
-                0,
-                tr(strings::SYSTEM_PROXY_FOLLOW_WINDOWS).to_owned(),
-                cx,
-            ))
-            .child(self.radio_row(
-                1,
-                tr(strings::DIRECT_NO_PROXY_2).to_owned(),
-                cx,
-            ))
-            .child(self.radio_row(
-                2,
-                tr(strings::MANUAL_ADDRESS).to_owned(),
-                cx,
-            ));
+            .child(self.radio_row(0, tr(strings::SYSTEM_PROXY_FOLLOW_WINDOWS).to_owned(), cx))
+            .child(self.radio_row(1, tr(strings::DIRECT_NO_PROXY_2).to_owned(), cx))
+            .child(self.radio_row(2, tr(strings::MANUAL_ADDRESS).to_owned(), cx));
 
         if self.proxy_mode == 2 {
             card = card
@@ -268,9 +249,7 @@ impl Panel {
                             div()
                                 .text_size(px(10.5))
                                 .text_color(gui_theme::color(p.text_faint))
-                                .child(tr(
-                                    strings::TYPE_IT_YOURSELF_ENTER_OR_SAVE_WRITES_CONFIG,
-                                )),
+                                .child(tr(strings::TYPE_IT_YOURSELF_ENTER_OR_SAVE_WRITES_CONFIG)),
                         )
                         .children(self.proxy_bad.then(|| {
                             div()
@@ -416,11 +395,9 @@ impl Panel {
                     window.focus(&handle);
                 }),
             )
-            .on_key_down(
-                cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                    this.proxy_field_key(field, event, window, cx);
-                }),
-            )
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                this.proxy_field_key(field, event, window, cx);
+            }))
             .truncate()
             .child(if empty { placeholder.to_owned() } else { value })
             .into_any_element()
@@ -513,13 +490,12 @@ impl Panel {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                            this.auto_update = if this.auto_update
-                                == crate::update::AutoUpdate::Silent
-                            {
-                                crate::update::AutoUpdate::Notice
-                            } else {
-                                crate::update::AutoUpdate::Silent
-                            };
+                            this.auto_update =
+                                if this.auto_update == crate::update::AutoUpdate::Silent {
+                                    crate::update::AutoUpdate::Notice
+                                } else {
+                                    crate::update::AutoUpdate::Silent
+                                };
                             this.persist();
                             cx.notify();
                         }),
@@ -664,22 +640,20 @@ impl Panel {
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .children(
-                        matches!(current, UpdateStatus::Newer(_)).then(|| {
-                            dialog_button(
-                                if matches!(self.install, Install::Failed(_)) {
-                                    tr(strings::RETRY_UPDATE)
-                                } else {
-                                    tr(strings::UPDATE_NOW)
-                                },
-                                true,
-                                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                                    this.install = Install::Idle;
-                                    this.start_install(cx);
-                                }),
-                            )
-                        }),
-                    )
+                    .children(matches!(current, UpdateStatus::Newer(_)).then(|| {
+                        dialog_button(
+                            if matches!(self.install, Install::Failed(_)) {
+                                tr(strings::RETRY_UPDATE)
+                            } else {
+                                tr(strings::UPDATE_NOW)
+                            },
+                            true,
+                            cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                                this.install = Install::Idle;
+                                this.start_install(cx);
+                            }),
+                        )
+                    }))
                     .child(dialog_button(
                         tr(strings::CHECK_AGAIN),
                         false,

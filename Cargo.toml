@@ -16,8 +16,6 @@ tiny-skia = "0.12"
 fontdue = "0.9"
 tray-icon = "0.26"
 muda = "0.21"
-# 可选：使用 GPUI 重写的界面层。默认不编译，`--features gpui-ui -- --gpui` 启用。
-# Windows 走 Direct3D 11 + DirectWrite，不需要 Linux 端的 font-kit / wayland / x11。
 gpui = { version = "0.2.2", default-features = false, optional = true }
 
 [features]

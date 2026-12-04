@@ -1,7 +1,5 @@
 name: Release
 
-# 打标签即发版： git tag v0.1.0 && git push origin v0.1.0
-# 标签必须与 Cargo.toml 的 version 一致（v0.1.0 ←→ version = "0.1.0"），否则构建直接失败。
 on:
   push:
     tags:
@@ -32,7 +30,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # 版本号唯一来源是 Cargo.toml 的 [package] 段；不读取任何留档文件。
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
           if [ -z "$version" ]; then
             echo "::error::Cargo.toml 缺少 [package] version"
@@ -70,14 +67,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'cargo fmt --check 失败' }
           cargo clippy --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { throw 'cargo clippy 有告警' }
+          cargo clippy --all-targets --features gpui-ui -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw 'cargo clippy (gpui-ui) 有告警' }
           cargo test
           if ($LASTEXITCODE -ne 0) { throw 'cargo test 失败' }
+          cargo test --features gpui-ui
+          if ($LASTEXITCODE -ne 0) { throw 'cargo test (gpui-ui) 失败' }
 
       - name: 安装 Inno Setup 6
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          # windows-latest 不预装 Inno Setup；已装过时 choco 会返回非零，所以以 ISCC 是否存在为准。
           choco install innosetup --no-progress -y
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if (-not (Test-Path -LiteralPath $iscc)) { throw "未找到 ISCC.exe（$iscc）" }
@@ -89,11 +89,16 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          # 复用仓库里的构建脚本：cargo build --release → outputs\rust_shot.exe → ISCC 编译安装包。
-          # CI 只打包，不安装（build.ps1 默认打包后会静默安装）。
           pwsh -NoProfile -File installer\windows\build.ps1 -NoInstall
           if ($LASTEXITCODE -ne 0) { throw "installer\windows\build.ps1 失败（exit $LASTEXITCODE）" }
-          foreach ($f in @('outputs\rust_shot.exe', "outputs\RustShot-Setup-$env:VERSION.exe")) {
+          pwsh -NoProfile -File installer\windows\build.ps1 -Gpui -NoInstall
+          if ($LASTEXITCODE -ne 0) { throw "installer\windows\build.ps1 -Gpui 失败（exit $LASTEXITCODE）" }
+          foreach ($f in @(
+            'outputs\rust_shot.exe',
+            "outputs\RustShot-Setup-$env:VERSION.exe",
+            'outputs\rust_shot_gpui.exe',
+            "outputs\RustShot-GPUI-Setup-$env:VERSION.exe"
+          )) {
             if (-not (Test-Path -LiteralPath $f)) { throw "缺少产物：$f" }
           }
 
@@ -101,7 +106,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-dist
-          path: outputs/RustShot-Setup-*.exe
+          path: outputs/*Setup-*.exe
           if-no-files-found: error
 
   release:
@@ -138,6 +143,8 @@ jobs:
           set -euo pipefail
           setup_name="RustShot-Setup-${VERSION}.exe"
           setup_md="$(du -h "dist/${setup_name}" | cut -f1)"
+          gpui_setup="RustShot-GPUI-Setup-${VERSION}.exe"
+          gpui_md="$(du -h "dist/${gpui_setup}" | cut -f1)"
 
           if prev="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null)"; then
             log_title="自 ${prev} 起的变更"
@@ -161,6 +168,7 @@ jobs:
           | 文件 | 说明 |
           | --- | --- |
           | \`${setup_name}\` | Windows 安装包（${setup_md}）：装到 \`C:\\Program Files\\RustShot\` |
+          | \`${gpui_setup}\` | GPUI 预览版安装包（${gpui_md}）：界面用 GPUI 重写，功能对齐 |
           | \`SHA256SUMS.txt\` | 安装包的 SHA-256 |
 
           ## 安装
@@ -194,8 +202,8 @@ jobs:
           body_path: release-notes.md
           files: |
             dist/RustShot-Setup-${{ needs.version.outputs.version }}.exe
+            dist/RustShot-GPUI-Setup-${{ needs.version.outputs.version }}.exe
             dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
-          # 带 -rc / -beta 的标签自动标记为预发布。
           prerelease: ${{ contains(github.ref_name, '-') }}
           draft: false
