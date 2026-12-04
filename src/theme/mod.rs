@@ -99,6 +99,11 @@ pub fn is_dark() -> bool {
     DARK_ACTIVE.load(Ordering::Relaxed)
 }
 
+/// 切换当前调色板。egui 走 [`apply`]，GPUI 界面层直接用它。
+pub fn set_dark(dark: bool) {
+    DARK_ACTIVE.store(dark, Ordering::Relaxed);
+}
+
 pub fn bg() -> Color32 {
     palette().bg
 }
@@ -169,7 +174,7 @@ pub fn system_is_dark() -> bool {
 }
 
 pub fn apply(ctx: &egui::Context, dark: bool) {
-    DARK_ACTIVE.store(dark, Ordering::Relaxed);
+    set_dark(dark);
     ctx.set_visuals_of(egui::Theme::Light, visuals(&LIGHT, false));
     ctx.set_visuals_of(egui::Theme::Dark, visuals(&DARK, true));
     ctx.set_theme(if dark {

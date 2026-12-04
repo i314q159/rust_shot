@@ -393,7 +393,7 @@ impl eframe::App for App {
     }
 }
 
-mod files;
+pub(crate) mod files;
 mod poll;
 mod session;
 mod theme;

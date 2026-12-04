@@ -3,6 +3,8 @@
 mod app;
 mod capture;
 mod config;
+#[cfg(feature = "gpui-ui")]
+mod gpui_ui;
 mod platform;
 mod theme;
 mod ui;
@@ -46,6 +48,13 @@ fn main() {
             }
             _ => {}
         }
+    }
+
+    #[cfg(feature = "gpui-ui")]
+    if args.iter().any(|a| a == "--gpui") {
+        gpui_ui::run();
+        platform::util::log("gpui app loop finished");
+        return;
     }
 
     let mut requested: Option<app::Start> = None;
