@@ -124,7 +124,7 @@ jobs:
           set -euo pipefail
           cd dist
           ls -l
-          sha256sum ./*.exe > SHA256SUMS.txt
+          sha256sum -- *.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: 生成发布说明
