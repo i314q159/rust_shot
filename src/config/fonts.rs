@@ -3,18 +3,17 @@ use std::sync::{Arc, OnceLock};
 pub struct LoadedFont {
     pub bytes: Arc<Vec<u8>>,
     pub index: u32,
-    pub label: String,
 }
 
 static FONT: OnceLock<Option<LoadedFont>> = OnceLock::new();
 static RASTER: OnceLock<Option<fontdue::Font>> = OnceLock::new();
 
-const CANDIDATES: &[(&str, u32, &str)] = &[
-    ("C:\\Windows\\Fonts\\msyh.ttc", 0, "Microsoft YaHei"),
-    ("C:\\Windows\\Fonts\\msyh.ttf", 0, "Microsoft YaHei"),
-    ("C:\\Windows\\Fonts\\simhei.ttf", 0, "SimHei"),
-    ("C:\\Windows\\Fonts\\simsun.ttc", 0, "SimSun"),
-    ("C:\\Windows\\Fonts\\segoeui.ttf", 0, "Segoe UI"),
+const CANDIDATES: &[(&str, u32)] = &[
+    ("C:\\Windows\\Fonts\\msyh.ttc", 0),
+    ("C:\\Windows\\Fonts\\msyh.ttf", 0),
+    ("C:\\Windows\\Fonts\\simhei.ttf", 0),
+    ("C:\\Windows\\Fonts\\simsun.ttc", 0),
+    ("C:\\Windows\\Fonts\\segoeui.ttf", 0),
 ];
 
 fn probe(path: &str, index: u32) -> Option<Vec<u8>> {
@@ -32,16 +31,15 @@ fn probe(path: &str, index: u32) -> Option<Vec<u8>> {
 }
 
 fn load() -> Option<LoadedFont> {
-    for (path, index, label) in CANDIDATES {
+    for (path, index) in CANDIDATES {
         if let Some(bytes) = probe(path, *index) {
             return Some(LoadedFont {
                 bytes: Arc::new(bytes),
                 index: *index,
-                label: (*label).to_string(),
             });
         }
     }
-    crate::platform::util::log("no usable CJK system font found, falling back to egui defaults");
+    crate::platform::util::log("no usable CJK system font found, using system fallback");
     None
 }
 
@@ -61,20 +59,4 @@ pub fn raster() -> Option<&'static fontdue::Font> {
             fontdue::Font::from_bytes(f.bytes.as_slice(), settings).ok()
         })
         .as_ref()
-}
-
-pub fn install_egui_font(ctx: &egui::Context) {
-    let Some(font) = cjk() else { return };
-    let mut defs = egui::FontDefinitions::default();
-    defs.font_data.insert(
-        "cjk".to_owned(),
-        Arc::new(egui::FontData::from_blob(font.bytes.clone(), font.index)),
-    );
-    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        defs.families
-            .entry(family)
-            .or_default()
-            .push("cjk".to_owned());
-    }
-    ctx.set_fonts(defs);
 }

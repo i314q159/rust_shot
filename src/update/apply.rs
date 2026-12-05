@@ -69,9 +69,6 @@ pub fn run(parent_pid: u32, source: &Path, app: &Path) -> ! {
 
     let mut restart = std::process::Command::new(&exe);
     restart.arg("--panel");
-    if std::env::args().any(|arg| arg == "--gpui") {
-        restart.arg("--gpui");
-    }
     if let Err(e) = restart.spawn() {
         crate::platform::util::log(&format!("apply update: cannot restart the app: {e}"));
     }
@@ -146,25 +143,20 @@ pub fn spawn_helper(source: &Path) -> Result<(), String> {
     let exe =
         std::env::current_exe().map_err(|e| tr1(strings::CANNOT_LOCATE_THE_RUNNING_PROGRAM, e))?;
     let helper = helper_copy(&exe)?;
-    let gpui = cfg!(feature = "gpui-ui") && std::env::args().any(|arg| arg == "--gpui");
     std::process::Command::new(helper)
-        .args(apply_args(source, &exe, gpui))
+        .args(apply_args(source, &exe))
         .spawn()
         .map(|_| ())
         .map_err(|e| tr1(strings::CANNOT_START_THE_UPDATER, e))
 }
 
-fn apply_args(source: &Path, app: &Path, gpui: bool) -> Vec<std::ffi::OsString> {
-    let mut args: Vec<std::ffi::OsString> = vec![
+fn apply_args(source: &Path, app: &Path) -> Vec<std::ffi::OsString> {
+    vec![
         "--apply-update".into(),
         std::process::id().to_string().into(),
         source.into(),
         app.into(),
-    ];
-    if gpui {
-        args.push("--gpui".into());
-    }
-    args
+    ]
 }
 
 fn helper_copy(exe: &Path) -> Result<PathBuf, String> {

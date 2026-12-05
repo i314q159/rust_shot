@@ -10,9 +10,8 @@ fn main() {
     res.set("OriginalFilename", "rust_shot.exe");
     res.set_language(0x0804);
 
-    if std::env::var_os("CARGO_FEATURE_GPUI_UI").is_some() {
-        res.set_manifest_file("assets/windows.manifest");
-    }
+    // GPUI 通过 windows crate 引用 TaskDialogIndirect，必须绑定 Common-Controls v6。
+    res.set_manifest_file("assets/windows.manifest");
 
     if let Err(e) = res.compile() {
         println!("cargo:warning=exe icon skipped: {e}");

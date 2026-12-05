@@ -9,13 +9,14 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, BorderStyle, Bounds, Context, CursorStyle, Div, Edges,
     ElementInputHandler, EntityInputHandler, FocusHandle, Focusable, FontWeight, Hsla, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PaintQuad, PathBuilder,
-    Pixels, Render, RenderImage, Stateful, StyledImage, UTF16Selection, Window, canvas, div, img,
-    linear_color_stop, linear_gradient, point, px, size,
+    Pixels, Render, RenderImage, ScrollDelta, Stateful, StyledImage, UTF16Selection, Window,
+    canvas, div, img, point, px, size,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
-use crate::capture::overlay::{Export, PALETTE, Tool, WIDTHS};
 use crate::capture::shapes::{self, Col, Px, Shape};
 use crate::capture::{self, Frame, PhysRect};
+use crate::capture::{Export, PALETTE, Tool, WIDTHS};
 use crate::config::i18n::{strings, tr, tr1};
 use crate::theme;
 
@@ -32,6 +33,12 @@ const PAD_X: f32 = 8.0;
 const TOOLBAR_H: f32 = 42.0;
 const TOOLBAR_GAP: f32 = 10.0;
 const MOSAIC_CELL: f32 = 9.0;
+
+const EDITOR_W: f32 = 220.0;
+const EDITOR_PAD_X: f32 = 4.0;
+const EDITOR_PAD_Y: f32 = 2.0;
+/// 长文本编辑框最多占用的高度，超出后内部滚动。
+const EDITOR_MAX_H: f32 = 320.0;
 
 const SELECTION_BLUE: u32 = 0x409E_FFFF;
 
@@ -207,6 +214,10 @@ pub(super) struct Overlay {
     text_anchor: Option<usize>,
     /// 输入法组合中的字符范围（字符下标），用于下划线显示与替换。
     ime_marked: Option<(usize, usize)>,
+    /// 长文本编辑框内部的纵向滚动偏移（逻辑像素）。
+    editor_scroll: f32,
+    /// 光标停在软折行点时，显示在上一行行尾还是下一行行首。
+    caret_wrap_end: bool,
     mouse: Option<(f32, f32)>,
 
     focus_handle: FocusHandle,
@@ -306,56 +317,172 @@ fn text_len(shape: &Shape) -> usize {
     }
 }
 
-/// 编辑框显示的字符串：在光标处插入 `▏`，同时给出每个字符边界在显示串中的字节偏移。
-fn caret_display(text: &str, cursor: usize) -> (String, Vec<usize>) {
-    let chars: Vec<char> = text.chars().collect();
-    let cursor = cursor.min(chars.len());
-    let mut out = String::new();
-    let mut offsets = Vec::with_capacity(chars.len() + 1);
-    for (i, ch) in chars.iter().enumerate() {
-        if i == cursor {
-            out.push('▏');
-        }
-        offsets.push(out.len());
-        out.push(*ch);
+/// 单个字符的前进宽度。用 fontdue 的系统字体度量（与导出时 `shapes::render`
+/// 使用同一份字体），比按 ASCII / 全角粗略估算更贴近实际排版。
+fn glyph_width(ch: char, font: f32) -> f32 {
+    if ch == '\n' {
+        return 0.0;
     }
-    if cursor == chars.len() {
-        out.push('▏');
+    let w = crate::config::fonts::raster()
+        .map(|f| f.metrics(ch, font).advance_width)
+        .unwrap_or(0.0);
+    if w > 0.0 {
+        w
+    } else if ch.is_ascii() {
+        font * 0.6
+    } else {
+        font
     }
-    offsets.push(out.len());
-    (out, offsets)
 }
 
-/// 按等宽/全角近似换算鼠标横坐标落在第几个字符之间，用于点击定位光标。
-fn char_at_x(chars: &[char], dx: f32, font: f32) -> usize {
-    let mut x = 0.0;
-    for (i, ch) in chars.iter().enumerate() {
-        if *ch == '\n' {
+/// 把字符序列按显式换行与编辑器宽度折成可视行，每行是 `[start, end)`
+/// 的字符下标区间，不含换行符本身。
+fn wrap_lines(chars: &[char], font: f32, wrap_w: f32) -> Vec<(usize, usize)> {
+    wrap_lines_with(chars, wrap_w, |ch| glyph_width(ch, font))
+}
+
+fn wrap_lines_with(
+    chars: &[char],
+    wrap_w: f32,
+    width: impl Fn(char) -> f32,
+) -> Vec<(usize, usize)> {
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    let mut x = 0.0f32;
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '\n' {
+            lines.push((start, i));
+            start = i + 1;
             x = 0.0;
+            i += 1;
             continue;
         }
-        let w = if ch.is_ascii() { font * 0.6 } else { font };
+        let w = width(chars[i]);
+        if x + w > wrap_w && i > start {
+            let break_at = last_break(chars, start, i).unwrap_or(i);
+            lines.push((start, break_at));
+            x = chars[break_at..i].iter().map(|ch| width(*ch)).sum();
+            start = break_at;
+            continue;
+        }
+        x += w;
+        i += 1;
+    }
+    lines.push((start, chars.len()));
+    lines
+}
+
+/// `[start, end)` 里最后一个适合断行的位置：断在空格、连字符或 CJK 字符之后。
+fn last_break(chars: &[char], start: usize, end: usize) -> Option<usize> {
+    let mut best = None;
+    for i in (start + 1)..=end {
+        let prev = chars[i - 1];
+        if prev == ' ' || prev == '\t' || prev == '-' || !prev.is_ascii() {
+            best = Some(i);
+        }
+    }
+    best
+}
+
+/// 字符下标落在第几个可视行、行内第几列。
+fn line_of_char(lines: &[(usize, usize)], char_idx: usize) -> (usize, usize) {
+    line_of_char_pref(lines, char_idx, false)
+}
+
+/// 同 [`line_of_char`]，但软折行点（上一行行尾同时是下一行行首）可以按
+/// 光标亲和方向选择显示在上一行行尾还是下一行行首。
+fn line_of_char_pref(
+    lines: &[(usize, usize)],
+    char_idx: usize,
+    prefer_prev_end: bool,
+) -> (usize, usize) {
+    for (li, &(start, end)) in lines.iter().enumerate() {
+        if char_idx < start {
+            continue;
+        }
+        if char_idx < end {
+            return (li, char_idx - start);
+        }
+        if char_idx == end {
+            if lines.get(li + 1).is_some_and(|next| next.0 == char_idx) {
+                return if prefer_prev_end {
+                    (li, end - start)
+                } else {
+                    (li + 1, 0)
+                };
+            }
+            return (li, end - start);
+        }
+    }
+    // 落在显式换行符本身（上一行 end 与下一行 start 之间的空洞）时归到下一行行首。
+    if let Some(li) = lines.iter().position(|(start, _)| *start == char_idx) {
+        return (li, 0);
+    }
+    let last = lines.len().saturating_sub(1);
+    (last, lines[last].1.saturating_sub(lines[last].0))
+}
+
+/// 上下方向键的目标光标：切换到相邻可视行，尽量保留列位置；目标行
+/// 较短时贴到行尾。
+fn vertical_target(
+    lines: &[(usize, usize)],
+    cursor: usize,
+    delta: isize,
+    prefer_prev_end: bool,
+) -> usize {
+    let (li, col) = line_of_char_pref(lines, cursor, prefer_prev_end);
+    let target = (li as isize + delta).clamp(0, lines.len() as isize - 1) as usize;
+    let line = lines[target];
+    line.0 + col.min(line.1 - line.0)
+}
+
+/// 一行内前 `col` 个字符的总宽度。
+fn x_in_line(chars: &[char], line: (usize, usize), col: usize, font: f32) -> f32 {
+    let end = (line.0 + col).min(line.1);
+    chars[line.0..end]
+        .iter()
+        .map(|ch| glyph_width(*ch, font))
+        .sum()
+}
+
+/// 一行内按横坐标定位字符下标（返回绝对字符下标）。
+fn char_at_line(chars: &[char], line: (usize, usize), dx: f32, font: f32) -> usize {
+    let mut x = 0.0;
+    for (offset, ch) in chars[line.0..line.1].iter().enumerate() {
+        let w = glyph_width(*ch, font);
         if dx < x + w * 0.5 {
-            return i;
+            return line.0 + offset;
         }
         x += w;
     }
-    chars.len()
+    line.1
 }
 
-/// 第 `char_idx` 个字符的左边界横坐标（同一行内）。
-fn x_for_char(chars: &[char], char_idx: usize, font: f32) -> f32 {
-    let mut x = 0.0;
-    for ch in chars.iter().take(char_idx) {
-        if *ch == '\n' {
-            x = 0.0;
-        } else if !ch.is_ascii() {
-            x += font;
-        } else {
-            x += font * 0.6;
+/// 光标左侧的字符簇边界（组合字符、代理对整体移动）。
+fn prev_grapheme(text: &str, cursor: usize) -> usize {
+    let mut prev = 0;
+    let mut chars = 0;
+    for g in text.graphemes(true) {
+        chars += g.chars().count();
+        if chars >= cursor {
+            return prev;
+        }
+        prev = chars;
+    }
+    prev
+}
+
+/// 光标右侧的字符簇边界。
+fn next_grapheme(text: &str, cursor: usize) -> usize {
+    let mut chars = 0;
+    for g in text.graphemes(true) {
+        chars += g.chars().count();
+        if chars > cursor {
+            return chars;
         }
     }
-    x
+    chars
 }
 
 /// 平台输入法使用 UTF-16 下标，内部编辑使用字符下标，这里做双向换算。
@@ -375,6 +502,18 @@ fn utf16_to_char(text: &str, utf16_idx: usize) -> usize {
         units += ch.len_utf16();
     }
     text.chars().count()
+}
+
+/// 文本编辑框的排版结果：折行、行高、滚动范围与屏幕位置。
+struct EditorMetrics {
+    at: (f32, f32),
+    font: f32,
+    line_h: f32,
+    lines: Vec<(usize, usize)>,
+    content_h: f32,
+    box_w: f32,
+    box_h: f32,
+    max_scroll: f32,
 }
 
 impl Overlay {
@@ -416,6 +555,8 @@ impl Overlay {
             text_cursor: 0,
             text_anchor: None,
             ime_marked: None,
+            editor_scroll: 0.0,
+            caret_wrap_end: false,
             mouse: None,
             focus_handle: cx.focus_handle(),
         }
@@ -853,6 +994,8 @@ impl Overlay {
         self.text_cursor = 0;
         self.text_anchor = None;
         self.ime_marked = None;
+        self.editor_scroll = 0.0;
+        self.caret_wrap_end = false;
         self.drag = Drag::None;
         self.rebuild_preview();
         cx.notify();
@@ -865,6 +1008,8 @@ impl Overlay {
         self.text_cursor = 0;
         self.text_anchor = None;
         self.ime_marked = None;
+        self.editor_scroll = 0.0;
+        self.caret_wrap_end = false;
         if let Some(Shape::Text { text, .. }) = self.shapes.get_mut(idx) {
             while text.ends_with('\n') || text.ends_with('\r') {
                 text.pop();
@@ -884,6 +1029,8 @@ impl Overlay {
         self.text_cursor = 0;
         self.text_anchor = None;
         self.ime_marked = None;
+        self.editor_scroll = 0.0;
+        self.caret_wrap_end = false;
         if idx < self.shapes.len() {
             self.shapes.remove(idx);
         }
@@ -920,22 +1067,40 @@ impl Overlay {
             "backspace" => self.delete_before(idx),
             "delete" => self.delete_after(idx),
             "left" => {
-                let to = self.text_cursor.saturating_sub(1);
+                let text = match &self.shapes[idx] {
+                    Shape::Text { text, .. } => text.clone(),
+                    _ => return,
+                };
+                let to = prev_grapheme(&text, self.text_cursor);
                 self.move_cursor(idx, to, shift);
             }
             "right" => {
-                let len = text_len(&self.shapes[idx]);
-                self.move_cursor(idx, (self.text_cursor + 1).min(len), shift);
+                let text = match &self.shapes[idx] {
+                    Shape::Text { text, .. } => text.clone(),
+                    _ => return,
+                };
+                let to = next_grapheme(&text, self.text_cursor);
+                self.move_cursor(idx, to, shift);
             }
-            "home" => self.move_cursor(idx, 0, shift),
+            "up" => self.move_cursor_vertical(idx, -1, shift),
+            "down" => self.move_cursor_vertical(idx, 1, shift),
+            "home" => {
+                let (start, _) = self.line_bounds(idx).unwrap_or((0, 0));
+                self.move_cursor(idx, start, shift);
+            }
             "end" => {
-                let len = text_len(&self.shapes[idx]);
-                self.move_cursor(idx, len, shift);
+                let (_, end) = self.line_bounds(idx).unwrap_or((0, 0));
+                self.move_cursor(idx, end, shift);
             }
             _ if control => match key {
                 "a" => {
                     self.text_anchor = Some(0);
                     self.text_cursor = text_len(&self.shapes[idx]);
+                }
+                "home" => self.move_cursor(idx, 0, shift),
+                "end" => {
+                    let len = text_len(&self.shapes[idx]);
+                    self.move_cursor(idx, len, shift);
                 }
                 "c" | "x" => {
                     if let Some(text) = self.selected_text(idx) {
@@ -960,6 +1125,8 @@ impl Overlay {
             // 走 `EntityInputHandler`，这里不再用 key_char 插入，避免重复输入。
             _ => {}
         }
+        self.caret_wrap_end = matches!(key, "left" | "up" | "end");
+        self.ensure_editor_visible(self.text_cursor);
         self.rebuild_preview();
         cx.notify();
     }
@@ -1015,6 +1182,7 @@ impl Overlay {
         self.text_cursor = cursor + inserted.chars().count();
         self.text_anchor = None;
         self.ime_marked = None;
+        self.caret_wrap_end = false;
     }
 
     fn delete_before(&mut self, idx: usize) {
@@ -1025,12 +1193,17 @@ impl Overlay {
         if cursor == 0 {
             return;
         }
-        if let Some(Shape::Text { text, .. }) = self.shapes.get_mut(idx) {
+        let new_cursor;
+        {
+            let Some(Shape::Text { text, .. }) = self.shapes.get_mut(idx) else {
+                return;
+            };
+            new_cursor = prev_grapheme(text, cursor);
             let end = byte_of_char(text, cursor);
-            let start = byte_of_char(text, cursor - 1);
+            let start = byte_of_char(text, new_cursor);
             text.replace_range(start..end, "");
         }
-        self.text_cursor = cursor - 1;
+        self.text_cursor = new_cursor;
     }
 
     fn delete_after(&mut self, idx: usize) {
@@ -1044,18 +1217,89 @@ impl Overlay {
                 return;
             }
             let start = byte_of_char(text, cursor);
-            let end = byte_of_char(text, cursor + 1);
+            let end = byte_of_char(text, next_grapheme(text, cursor));
             text.replace_range(start..end, "");
         }
     }
 
-    /// 编辑框左上角（逻辑坐标），点击定位与输入法候选窗共用。
-    fn editor_origin(&self, pos: (f32, f32)) -> (f32, f32) {
-        let px_pos = (pos.0 / self.scale, pos.1 / self.scale);
-        (
-            (px_pos.0 - 4.0).min(self.win_w - 244.0).max(4.0),
-            (px_pos.1 - 4.0).min(self.win_h - 48.0).max(4.0),
-        )
+    /// 编辑框的折行、行高、滚动范围与屏幕位置。点击定位、方向键、
+    /// 输入法候选窗与渲染共用同一份排版结果。
+    fn editor_metrics(&self) -> Option<EditorMetrics> {
+        let idx = self.text_idx?;
+        let Shape::Text {
+            pos, text, size, ..
+        } = self.shapes.get(idx)?
+        else {
+            return None;
+        };
+        let font = (size / self.scale).max(8.0);
+        let text_x = pos.0 / self.scale;
+        // 编辑器宽度不超过 220px；靠近选区右边缘时收窄到与导出时
+        // `draw_text` 相同的折行宽度，保证提交前后排版一致。
+        let sel_right = self.sel.map(|s| s.x + s.w).unwrap_or(self.win_w);
+        let wrap_w = (EDITOR_W - 2.0 * EDITOR_PAD_X).min((sel_right - text_x).max(60.0));
+        let box_w = wrap_w + 2.0 * EDITOR_PAD_X;
+        let chars: Vec<char> = text.chars().collect();
+        let lines = wrap_lines(&chars, font, wrap_w);
+        let line_h = font * 1.25;
+        let content_h = lines.len().max(1) as f32 * line_h + 2.0 * EDITOR_PAD_Y;
+        let box_h = content_h.min(EDITOR_MAX_H);
+        let max_scroll = (content_h - box_h).max(0.0);
+        let x = (text_x - EDITOR_PAD_X)
+            .min(self.win_w - box_w - 24.0)
+            .max(4.0);
+        let y = (pos.1 / self.scale - EDITOR_PAD_Y)
+            .min(self.win_h - box_h - 4.0)
+            .max(4.0);
+        Some(EditorMetrics {
+            at: (x, y),
+            font,
+            line_h,
+            lines,
+            content_h,
+            box_w,
+            box_h,
+            max_scroll,
+        })
+    }
+
+    /// 保证光标所在行在编辑框可视范围内；长文本随输入自动滚动。
+    fn ensure_editor_visible(&mut self, cursor: usize) {
+        let Some(m) = self.editor_metrics() else {
+            return;
+        };
+        let (li, _) = line_of_char_pref(&m.lines, cursor, self.caret_wrap_end);
+        let top = EDITOR_PAD_Y + li as f32 * m.line_h;
+        let bottom = top + m.line_h;
+        // 可视内容窗口是 [scroll, scroll + box_h - 2 * pad]。
+        let min = top - EDITOR_PAD_Y;
+        let max = bottom + EDITOR_PAD_Y - m.box_h;
+        if self.editor_scroll < min {
+            self.editor_scroll = min;
+        }
+        if self.editor_scroll > max {
+            self.editor_scroll = max;
+        }
+        self.editor_scroll = self.editor_scroll.clamp(0.0, m.max_scroll);
+    }
+
+    /// 光标所在可视行的字符区间。
+    fn line_bounds(&self, idx: usize) -> Option<(usize, usize)> {
+        let m = self.editor_metrics()?;
+        let len = text_len(self.shapes.get(idx)?);
+        let (li, _) = line_of_char(&m.lines, self.text_cursor.min(len));
+        Some(m.lines[li])
+    }
+
+    /// 上下方向键：在可视行之间移动，尽量保留列位置。
+    fn move_cursor_vertical(&mut self, idx: usize, delta: isize, extend: bool) {
+        let Some(m) = self.editor_metrics() else {
+            return;
+        };
+        let len = text_len(&self.shapes[idx]);
+        let cursor = self.text_cursor.min(len);
+        let to = vertical_target(&m.lines, cursor, delta, self.caret_wrap_end);
+        self.move_cursor(idx, to, extend);
     }
 
     /// 用平台输入（WM_CHAR / 输入法）替换编辑中的文本。
@@ -1102,6 +1346,8 @@ impl Overlay {
         } else {
             None
         };
+        self.caret_wrap_end = false;
+        self.ensure_editor_visible(self.text_cursor);
         self.rebuild_preview();
     }
 
@@ -1254,93 +1500,199 @@ impl Overlay {
         )
     }
 
+    /// 多行文字编辑框：显式换行与按宽度软折行、内部滚动、选区与
+    /// 输入法组合下划线都画在同一份排版结果上。
     fn text_editor(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let idx = self.text_idx?;
-        let Some(Shape::Text {
-            pos,
-            text,
-            color,
-            size,
-            ..
-        }) = self.shapes.get(idx)
-        else {
+        let Some(Shape::Text { text, color, .. }) = self.shapes.get(idx) else {
             return None;
         };
-        let at = self.editor_origin(*pos);
+        let m = self.editor_metrics()?;
         let lum = 0.299 * color.r() as f32 + 0.587 * color.g() as f32 + 0.114 * color.b() as f32;
         let fill = if lum > 150.0 {
-            gpui::rgba(0x11131AE6)
+            gpui::rgba(0x1F1F1FE6)
         } else {
-            gpui::rgba(0xF8F9FDEE)
+            gpui::rgba(0xFFFFFFF0)
         };
-        let font = (size / self.scale).max(8.0);
         let p = theme::palette();
         let chars: Vec<char> = text.chars().collect();
         let cursor = self.text_cursor.min(chars.len());
-        let (display, offsets) = caret_display(text, cursor);
-        let mut highlights: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> = Vec::new();
-        if let Some((start, end)) = self.selection(idx) {
-            highlights.push((
-                offsets[start]..offsets[end],
-                gpui::HighlightStyle {
-                    background_color: Some(selection_blue().opacity(0.45)),
-                    ..Default::default()
-                },
-            ));
-        } else if let Some((start, end)) = self.ime_marked {
-            let end = end.min(chars.len());
-            if start < end {
-                highlights.push((
-                    offsets[start]..offsets[end],
-                    gpui::HighlightStyle {
-                        underline: Some(gpui::UnderlineStyle {
-                            thickness: px(1.0),
-                            color: Some(gui_theme::color(p.accent).into()),
-                            wavy: false,
-                        }),
-                        ..Default::default()
-                    },
-                ));
-            }
+        let scroll = self.editor_scroll;
+        let font = m.font;
+        let line_h = m.line_h;
+        let lines = m.lines.clone();
+        let at = m.at;
+        let box_w = m.box_w;
+        let box_h = m.box_h;
+        let content_h = m.content_h;
+
+        // 文字本体：每个可视行一个 div，整体按滚动偏移上移。
+        let mut body = div()
+            .absolute()
+            .left(px(EDITOR_PAD_X))
+            .top(px(EDITOR_PAD_Y - scroll))
+            .w(px(box_w - 2.0 * EDITOR_PAD_X))
+            .flex()
+            .flex_col()
+            .text_size(px(font))
+            .line_height(px(line_h))
+            .text_color(gui_theme::color(*color))
+            .font_family(gui_theme::FONT);
+        for &(start, end) in &lines {
+            let line: String = chars[start..end].iter().collect();
+            body = body.child(
+                div()
+                    .h(px(line_h))
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .child(line),
+            );
         }
-        let body = gpui::StyledText::new(display).with_highlights(highlights);
-        let click_chars = chars.clone();
+
+        // 选区、输入法下划线与光标，画在文字上层。
+        let selection = self.selection(idx);
+        let ime = self.ime_marked;
+        let blue = selection_blue();
+        let accent: Hsla = gui_theme::color(p.accent).into();
+        let text_color: Hsla = gui_theme::color(*color).into();
+        let caret_wrap_end = self.caret_wrap_end;
+        let overlay_lines = lines.clone();
+        let overlay_chars = chars.clone();
+        let overlay = canvas(
+            |_, _, _| (),
+            move |_bounds, _, window, _cx| {
+                let mut quads = Vec::new();
+                if let Some((sel_start, sel_end)) = selection {
+                    for (li, &line) in overlay_lines.iter().enumerate() {
+                        let start = sel_start.max(line.0);
+                        let end = sel_end.min(line.1);
+                        if start >= end {
+                            continue;
+                        }
+                        let x0 =
+                            EDITOR_PAD_X + x_in_line(&overlay_chars, line, start - line.0, font);
+                        let x1 = EDITOR_PAD_X + x_in_line(&overlay_chars, line, end - line.0, font);
+                        let y = EDITOR_PAD_Y + li as f32 * line_h;
+                        quads.push((x0, y, (x1 - x0).max(1.0), line_h, blue.opacity(0.45)));
+                    }
+                }
+                if selection.is_none()
+                    && let Some((start, end)) = ime
+                {
+                    for (li, &line) in overlay_lines.iter().enumerate() {
+                        let start = start.max(line.0);
+                        let end = end.min(line.1);
+                        if start >= end {
+                            continue;
+                        }
+                        let x0 =
+                            EDITOR_PAD_X + x_in_line(&overlay_chars, line, start - line.0, font);
+                        let x1 = EDITOR_PAD_X + x_in_line(&overlay_chars, line, end - line.0, font);
+                        let y = EDITOR_PAD_Y + li as f32 * line_h;
+                        quads.push((x0, y + line_h - 2.0, (x1 - x0).max(1.0), 1.0, accent));
+                    }
+                }
+                for (x, y, w, h, color) in quads {
+                    window.paint_quad(PaintQuad {
+                        bounds: Bounds::new(point(px(x), px(y)), size(px(w), px(h))),
+                        corner_radii: gpui::Corners::default(),
+                        background: color.into(),
+                        border_widths: Edges::all(px(0.0)),
+                        border_color: gpui::transparent_black(),
+                        border_style: BorderStyle::Solid,
+                    });
+                }
+            },
+        )
+        .absolute()
+        .left_0()
+        .top(px(-scroll))
+        .w_full()
+        .h(px(content_h));
+
+        // 光标单独一层，画在文字上方。
+        let caret = canvas(
+            |_, _, _| (),
+            move |_bounds, _, window, _cx| {
+                let (li, col) = line_of_char_pref(&lines, cursor, caret_wrap_end);
+                let line = lines[li];
+                let x = EDITOR_PAD_X + x_in_line(&chars, line, col, font);
+                let y = EDITOR_PAD_Y + li as f32 * line_h;
+                window.paint_quad(PaintQuad {
+                    bounds: Bounds::new(point(px(x), px(y + 1.0)), size(px(1.5), px(line_h - 2.0))),
+                    corner_radii: gpui::Corners::default(),
+                    background: text_color.into(),
+                    border_widths: Edges::all(px(0.0)),
+                    border_color: gpui::transparent_black(),
+                    border_style: BorderStyle::Solid,
+                });
+            },
+        )
+        .absolute()
+        .left_0()
+        .top(px(-scroll))
+        .w_full()
+        .h(px(content_h));
 
         Some(
             div()
                 .absolute()
                 .left(px(at.0))
                 .top(px(at.1))
-                .w(px(220.0))
-                .min_h(px(20.0))
+                .w(px(box_w))
+                .h(px(box_h))
                 .cursor(CursorStyle::IBeam)
-                .px(px(4.0))
-                .py(px(2.0))
                 .rounded(px(9.0))
                 .bg(fill)
                 .border_1()
                 .border_color(gui_theme::accent_glass(0.7))
                 .shadow(gui_theme::shadow_md())
-                .text_size(px(font))
-                .line_height(px(font * 1.25))
-                .text_color(gui_theme::color(*color))
-                .font_family(gui_theme::FONT)
+                .overflow_hidden()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
                         cx.stop_propagation();
-                        let dx = f32::from(event.position.x) - at.0 - 4.0;
-                        let cursor = char_at_x(&click_chars, dx, font);
+                        let m = match this.editor_metrics() {
+                            Some(m) => m,
+                            None => return,
+                        };
+                        let chars: Vec<char> = match this.shapes.get(idx) {
+                            Some(Shape::Text { text, .. }) => text.chars().collect(),
+                            _ => return,
+                        };
+                        let local_y = f32::from(event.position.y) - m.at.1 + this.editor_scroll;
+                        let li = ((local_y - EDITOR_PAD_Y) / m.line_h).floor().max(0.0) as usize;
+                        let li = li.min(m.lines.len().saturating_sub(1));
+                        let local_x = f32::from(event.position.x) - m.at.0;
+                        let dx = local_x - EDITOR_PAD_X;
+                        let cursor = char_at_line(&chars, m.lines[li], dx, m.font);
                         if event.modifiers.shift {
                             this.text_anchor.get_or_insert(this.text_cursor);
                         } else {
                             this.text_anchor = None;
                         }
+                        let clicked_line = m.lines[li];
+                        this.caret_wrap_end = cursor == clicked_line.1
+                            && m.lines.get(li + 1).is_some_and(|next| next.0 == cursor);
                         this.text_cursor = cursor;
                         cx.notify();
                     }),
                 )
+                .on_scroll_wheel(cx.listener(
+                    |this, event: &gpui::ScrollWheelEvent, _window, cx| {
+                        cx.stop_propagation();
+                        let delta = match event.delta {
+                            ScrollDelta::Pixels(delta) => f32::from(delta.y),
+                            ScrollDelta::Lines(delta) => delta.y * 20.0,
+                        };
+                        let max = this.editor_metrics().map(|m| m.max_scroll).unwrap_or(0.0);
+                        this.editor_scroll = (this.editor_scroll + delta).clamp(0.0, max);
+                        cx.notify();
+                    },
+                ))
+                .child(overlay)
                 .child(body)
+                .child(caret)
                 .into_any_element(),
         )
     }
@@ -1510,11 +1862,6 @@ impl Overlay {
 
         let toolbar = self.toolbar(cx);
         let backdrop = self.backdrop.clone();
-        let sheen_top = if gui_theme::dark() {
-            gui_theme::white_alpha(18)
-        } else {
-            gui_theme::white_alpha(96)
-        };
         Some(
             div()
                 .absolute()
@@ -1522,7 +1869,7 @@ impl Overlay {
                 .top(px(y))
                 .w(px(toolbar_w))
                 .h(px(TOOLBAR_H))
-                .rounded(px(17.0))
+                .rounded(px(10.0))
                 .shadow(gui_theme::shadow_lg())
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1530,7 +1877,7 @@ impl Overlay {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(17.0))
+                        .rounded(px(10.0))
                         .overflow_hidden()
                         .child(
                             img(backdrop)
@@ -1541,12 +1888,7 @@ impl Overlay {
                                 .h(px(self.win_h))
                                 .object_fit(ObjectFit::Fill),
                         )
-                        .child(div().absolute().inset_0().bg(gui_theme::overlay_tint()))
-                        .child(div().absolute().inset_0().bg(linear_gradient(
-                            180.0,
-                            linear_color_stop(sheen_top, 0.0_f32),
-                            linear_color_stop(gui_theme::white_alpha(0), 1.0_f32),
-                        ))),
+                        .child(div().absolute().inset_0().bg(gui_theme::overlay_tint())),
                 )
                 .child(
                     div()
@@ -1563,18 +1905,9 @@ impl Overlay {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(17.0))
+                        .rounded(px(10.0))
                         .border_1()
                         .border_color(gui_theme::border()),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(1.0))
-                        .bg(gui_theme::border_bright()),
                 )
                 .into_any_element(),
         )
@@ -1648,13 +1981,13 @@ impl Overlay {
             .id(gpui::SharedString::from(format!("gpui-tool-{:?}", tool)))
             .w(px(TOOL_W))
             .h(px(28.0))
-            .rounded(px(9.0))
+            .rounded(px(6.0))
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
             .when(active, |d| {
-                d.bg(gui_theme::color(p.accent))
+                d.bg(gui_theme::accent_fill())
                     .shadow(gui_theme::shadow_sm())
             })
             .hover(move |s| s.bg(gui_theme::surface_hover()))
@@ -1684,7 +2017,7 @@ impl Overlay {
             .id(gpui::SharedString::from(format!("gpui-width-{width}")))
             .w(px(WIDTH_W))
             .h(px(28.0))
-            .rounded(px(9.0))
+            .rounded(px(6.0))
             .flex()
             .items_center()
             .justify_center()
@@ -2044,23 +2377,22 @@ impl EntityInputHandler for Overlay {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let idx = self.text_idx?;
-        let Shape::Text {
-            pos, text, size, ..
-        } = self.shapes.get(idx)?
-        else {
+        let Shape::Text { text, .. } = self.shapes.get(idx)? else {
             return None;
         };
-        let font = (size / self.scale).max(8.0);
+        let m = self.editor_metrics()?;
         let chars: Vec<char> = text.chars().collect();
         let start = utf16_to_char(text, range_utf16.start);
         let end = utf16_to_char(text, range_utf16.end);
-        let at = self.editor_origin(*pos);
-        let left = at.0 + 4.0 + x_for_char(&chars, start, font);
-        let right = at.0 + 4.0 + x_for_char(&chars, end, font);
-        let top = at.1 + 2.0;
+        let (li, col) = line_of_char(&m.lines, start);
+        let line = m.lines[li];
+        let left = m.at.0 + EDITOR_PAD_X + x_in_line(&chars, line, col, m.font);
+        let right =
+            m.at.0 + EDITOR_PAD_X + x_in_line(&chars, line, line_of_char(&m.lines, end).1, m.font);
+        let top = m.at.1 + EDITOR_PAD_Y + li as f32 * m.line_h - self.editor_scroll;
         Some(Bounds::from_corners(
             point(px(left), px(top)),
-            point(px(right.max(left + 1.0)), px(top + font * 1.25)),
+            point(px(right.max(left + 1.0)), px(top + m.line_h)),
         ))
     }
 
@@ -2071,17 +2403,19 @@ impl EntityInputHandler for Overlay {
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
         let idx = self.text_idx?;
-        let Shape::Text {
-            pos, text, size, ..
-        } = self.shapes.get(idx)?
-        else {
+        let Shape::Text { text, .. } = self.shapes.get(idx)? else {
             return None;
         };
-        let font = (size / self.scale).max(8.0);
+        let m = self.editor_metrics()?;
         let chars: Vec<char> = text.chars().collect();
-        let at = self.editor_origin(*pos);
-        let dx = f32::from(position.x) - at.0 - 4.0;
-        Some(char_to_utf16(text, char_at_x(&chars, dx, font)))
+        let local_y = f32::from(position.y) - m.at.1 + self.editor_scroll;
+        let li = ((local_y - EDITOR_PAD_Y) / m.line_h).floor().max(0.0) as usize;
+        let li = li.min(m.lines.len().saturating_sub(1));
+        let dx = f32::from(position.x) - m.at.0 - EDITOR_PAD_X;
+        Some(char_to_utf16(
+            text,
+            char_at_line(&chars, m.lines[li], dx, m.font),
+        ))
     }
 }
 
@@ -2187,14 +2521,14 @@ fn action_button(
     div()
         .w(px(ACTION_W))
         .h(px(28.0))
-        .rounded(px(9.0))
+        .rounded(px(6.0))
         .flex()
         .items_center()
         .justify_center()
         .text_size(px(12.0))
         .cursor_pointer()
         .when(primary, |d| {
-            d.bg(gui_theme::color(p.accent))
+            d.bg(gui_theme::color(p.accent_fill))
                 .text_color(gpui::white())
                 .shadow(gui_theme::shadow_sm())
                 .hover(|s| s.opacity(0.92))
@@ -2404,7 +2738,8 @@ fn stroke_rect(
 #[cfg(test)]
 mod tests {
     use super::{
-        byte_of_char, caret_display, char_at_x, char_to_utf16, text_len, utf16_to_char, x_for_char,
+        byte_of_char, char_at_line, char_to_utf16, last_break, line_of_char, next_grapheme,
+        prev_grapheme, text_len, utf16_to_char, vertical_target, wrap_lines_with, x_in_line,
     };
     use crate::capture::shapes::Shape;
 
@@ -2423,25 +2758,10 @@ mod tests {
         let shape = Shape::Text {
             pos: (0.0, 0.0),
             text: "a中b".to_owned(),
-            color: egui::Color32::BLACK,
+            color: crate::theme::Color32::from_rgb(0, 0, 0),
             size: 16.0,
         };
         assert_eq!(text_len(&shape), 3);
-    }
-
-    #[test]
-    fn caret_display_keeps_character_boundaries() {
-        let (text, offsets) = caret_display("abcd", 2);
-        assert_eq!(text, "ab▏cd");
-        assert_eq!(offsets, vec![0, 1, 5, 6, 7]);
-
-        let (text, offsets) = caret_display("abcd", 0);
-        assert_eq!(text, "▏abcd");
-        assert_eq!(offsets, vec![3, 4, 5, 6, 7]);
-
-        let (text, offsets) = caret_display("abcd", 4);
-        assert_eq!(text, "abcd▏");
-        assert_eq!(offsets, vec![0, 1, 2, 3, 7]);
     }
 
     #[test]
@@ -2457,23 +2777,105 @@ mod tests {
     }
 
     #[test]
-    fn x_for_char_resets_on_newline() {
+    fn explicit_newlines_split_lines() {
         let chars: Vec<char> = "ab\ncd".chars().collect();
-        assert_eq!(x_for_char(&chars, 1, 10.0), 6.0);
-        assert_eq!(x_for_char(&chars, 4, 10.0), 6.0);
+        let lines = wrap_lines_with(&chars, 100.0, |_| 1.0);
+        assert_eq!(lines, vec![(0, 2), (3, 5)]);
     }
 
     #[test]
-    fn click_position_uses_half_and_full_width_glyphs() {
-        let ascii: Vec<char> = "abc".chars().collect();
-        assert_eq!(char_at_x(&ascii, -5.0, 10.0), 0);
-        assert_eq!(char_at_x(&ascii, 2.0, 10.0), 0);
-        assert_eq!(char_at_x(&ascii, 4.0, 10.0), 1);
-        assert_eq!(char_at_x(&ascii, 100.0, 10.0), 3);
+    fn wrapping_prefers_spaces_and_cjk_boundaries() {
+        let chars: Vec<char> = "hello world".chars().collect();
+        // 每字符 1px，宽 7px：应断在空格之后（"hello " / "world"）。
+        let lines = wrap_lines_with(&chars, 7.0, |_| 1.0);
+        assert_eq!(lines, vec![(0, 6), (6, 11)]);
 
-        let cjk: Vec<char> = "中文".chars().collect();
-        assert_eq!(char_at_x(&cjk, 4.0, 10.0), 0);
-        assert_eq!(char_at_x(&cjk, 6.0, 10.0), 1);
-        assert_eq!(char_at_x(&cjk, 20.0, 10.0), 2);
+        let cjk: Vec<char> = "中文测试".chars().collect();
+        let lines = wrap_lines_with(&cjk, 2.0, |_| 1.0);
+        assert_eq!(lines, vec![(0, 2), (2, 4)]);
+
+        // 没有断点可用时按字符硬折。
+        let word: Vec<char> = "abcdef".chars().collect();
+        let lines = wrap_lines_with(&word, 2.0, |_| 1.0);
+        assert_eq!(lines, vec![(0, 2), (2, 4), (4, 6)]);
+    }
+
+    #[test]
+    fn last_break_finds_space_and_cjk() {
+        let chars: Vec<char> = "hello world".chars().collect();
+        assert_eq!(last_break(&chars, 0, 11), Some(6));
+        let word: Vec<char> = "abcdef".chars().collect();
+        assert_eq!(last_break(&word, 0, 6), None);
+        let cjk: Vec<char> = "中文测试".chars().collect();
+        assert_eq!(last_break(&cjk, 0, 3), Some(3));
+    }
+
+    #[test]
+    fn line_of_char_handles_soft_wrap_and_newlines() {
+        // 软折行：折点同时是下一行行首。
+        let lines = vec![(0, 6), (6, 11)];
+        assert_eq!(line_of_char(&lines, 5), (0, 5));
+        assert_eq!(line_of_char(&lines, 6), (1, 0));
+        assert_eq!(line_of_char(&lines, 11), (1, 5));
+
+        // 显式换行：换行符本身归到上一行行尾。
+        let lines = vec![(0, 2), (3, 5)];
+        assert_eq!(line_of_char(&lines, 2), (0, 2));
+        assert_eq!(line_of_char(&lines, 3), (1, 0));
+        assert_eq!(line_of_char(&lines, 4), (1, 1));
+    }
+
+    #[test]
+    fn x_and_click_round_trip_inside_a_line() {
+        let chars: Vec<char> = "abcd".chars().collect();
+        let line = (0, 4);
+        assert_eq!(x_in_line(&chars, line, 0, 10.0), 0.0);
+        let x1 = x_in_line(&chars, line, 1, 10.0);
+        let x2 = x_in_line(&chars, line, 2, 10.0);
+        assert!(x1 > 0.0 && x2 > x1);
+        let mid = x1 * 0.5;
+        assert_eq!(char_at_line(&chars, line, mid - 0.1, 10.0), 0);
+        assert_eq!(char_at_line(&chars, line, mid + 0.1, 10.0), 1);
+        assert_eq!(char_at_line(&chars, line, x2 + 0.1, 10.0), 2);
+        assert_eq!(char_at_line(&chars, line, 100.0, 10.0), 4);
+    }
+
+    #[test]
+    fn vertical_moves_keep_the_column_and_clamp_to_line_end() {
+        // "abc\ndef\nghi" 的可视行（不含换行符）。
+        let lines = vec![(0, 3), (4, 7), (8, 11)];
+        // 第三行行尾上移 -> 第二行行尾，再上移 -> 第一行行尾。
+        assert_eq!(vertical_target(&lines, 11, -1, false), 7);
+        assert_eq!(vertical_target(&lines, 7, -1, false), 3);
+        // 已在第一行时继续上移停在同一列。
+        assert_eq!(vertical_target(&lines, 5, -1, false), 1);
+        // 下移时短行贴到行尾："ab" / "cdef"。
+        let short = vec![(0, 2), (3, 7)];
+        assert_eq!(vertical_target(&short, 7, -1, false), 2);
+        assert_eq!(vertical_target(&short, 2, 1, false), 5);
+    }
+
+    #[test]
+    fn vertical_moves_respect_soft_wrap_affinity() {
+        let lines = vec![(0, 6), (6, 11)];
+        // 折点按光标亲和方向决定属于上一行还是下一行。
+        assert_eq!(vertical_target(&lines, 6, -1, false), 0);
+        // 按上一行行尾亲和时，第一行上方无处可去，光标留在行尾。
+        assert_eq!(vertical_target(&lines, 6, -1, true), 6);
+        assert_eq!(vertical_target(&lines, 5, 1, false), 11);
+        assert_eq!(vertical_target(&lines, 6, 1, true), 11);
+    }
+
+    #[test]
+    fn grapheme_steps_keep_surrogates_and_combining_marks_together() {
+        // 😀 是一个字符、两个 UTF-16 单元；e + 组合重音是一个字素簇。
+        let emoji = "a😀b";
+        assert_eq!(next_grapheme(emoji, 1), 2);
+        assert_eq!(prev_grapheme(emoji, 2), 1);
+
+        let accented = "e\u{0301}x";
+        assert_eq!(next_grapheme(accented, 0), 2);
+        assert_eq!(prev_grapheme(accented, 2), 0);
+        assert_eq!(next_grapheme(accented, 2), 3);
     }
 }

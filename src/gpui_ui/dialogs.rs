@@ -35,9 +35,9 @@ impl Panel {
                     .items_center()
                     .justify_center()
                     .bg(if gui_theme::dark() {
-                        gpui::rgba(0x0000_004D)
+                        gpui::rgba(0x0000_0066)
                     } else {
-                        gpui::rgba(0x0B12_201F)
+                        gpui::rgba(0x0000_0033)
                     })
                     .on_mouse_down(
                         MouseButton::Left,
@@ -63,20 +63,11 @@ impl Panel {
             .flex_col()
             .gap(px(10.0))
             .p(px(18.0))
-            .rounded(px(20.0))
+            .rounded(px(8.0))
             .bg(gui_theme::surface_strong())
             .border_1()
             .border_color(gui_theme::border())
             .shadow(gui_theme::shadow_lg())
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(1.0))
-                    .bg(gui_theme::border_bright()),
-            )
             .child(
                 div()
                     .flex()
@@ -526,8 +517,8 @@ impl Panel {
                             .text_size(px(10.5))
                             .text_color(gpui::white())
                             .when(self.auto_update == crate::update::AutoUpdate::Silent, |d| {
-                                d.bg(gui_theme::color(p.accent))
-                                    .border_color(gui_theme::color(p.accent))
+                                d.bg(gui_theme::color(p.accent_fill))
+                                    .border_color(gui_theme::color(p.accent_fill))
                                     .child("✓")
                             }),
                     )
@@ -800,13 +791,13 @@ fn dialog_button(
     div()
         .h(px(29.0))
         .px(px(13.0))
-        .rounded(px(10.0))
+        .rounded(px(6.0))
         .flex()
         .items_center()
         .text_size(px(12.5))
         .cursor_pointer()
         .when(primary, |d| {
-            d.bg(gui_theme::color(p.accent))
+            d.bg(gui_theme::color(p.accent_fill))
                 .text_color(gpui::white())
                 .shadow(gui_theme::shadow_sm())
                 .hover(|s| s.opacity(0.92))

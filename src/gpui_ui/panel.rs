@@ -1,22 +1,21 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Div, FocusHandle, Focusable, FontWeight, Hsla,
-    MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, Render, Rgba, ScrollHandle, SharedString,
-    Stateful, StyledImage, Window, WindowControlArea, anchored, deferred, div, img,
-    linear_color_stop, linear_gradient, point, px,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString,
+    Stateful, Window, WindowControlArea, anchored, deferred, div, point, px,
 };
 
+use crate::app::tray::{MenuHandles, build_tray};
 use crate::app::worker::{Worker, WorkerEvent};
 use crate::app::{APP_VERSION, Install, InstallEvent};
 use crate::config::i18n::{self, Preference as LangPref, strings, tr, tr1};
 use crate::config::proxy::Proxy;
 use crate::theme;
-use crate::ui::tray::{MenuHandles, build_tray};
 use crate::update::{self, AutoUpdate, Status as UpdateStatus};
 
 use super::theme as gui_theme;
@@ -58,6 +57,13 @@ enum External {
     CheckUpdate,
     ThemeChanged,
     Quit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CaptionAction {
+    Min,
+    Max,
+    Close,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -108,6 +114,8 @@ pub(super) struct Panel {
     pub(super) restore_after_capture: bool,
     pub(super) reveal_on_update: bool,
     parked: Option<crate::platform::win::Parked>,
+    /// 上一次标题栏按下的时间与位置，用于识别双击最大化。
+    title_click: Option<(Instant, Point<Pixels>)>,
 }
 
 impl Panel {
@@ -180,6 +188,7 @@ impl Panel {
             restore_after_capture: false,
             reveal_on_update: false,
             parked: None,
+            title_click: None,
         };
 
         cx.spawn(async move |this, cx| {
@@ -287,9 +296,7 @@ impl Panel {
             External::ThemeChanged => {
                 let dark = theme::resolve(self.theme_pref);
                 theme::set_dark(dark);
-                if let Some(hwnd) =
-                    crate::platform::win::find_by_title(crate::app::panel_title())
-                {
+                if let Some(hwnd) = crate::platform::win::find_by_title(crate::app::panel_title()) {
                     crate::platform::win::configure_window_frame(hwnd, dark);
                 }
                 cx.notify();
@@ -724,66 +731,27 @@ impl Panel {
     }
 
     /// 顶部玻璃高光，让半透明表面有一点「液态玻璃」的折射感。
-    fn sheen(&self) -> AnyElement {
-        let tint = if gui_theme::dark() {
-            gui_theme::white_alpha(10)
-        } else {
-            gui_theme::white_alpha(72)
-        };
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .h(px(120.0))
-            .bg(linear_gradient(
-                172.0,
-                linear_color_stop(tint, 0.0_f32),
-                linear_color_stop(gui_theme::white_alpha(0), 1.0_f32),
-            ))
-            .into_any_element()
-    }
-
-    /// 自绘标题栏：左侧 macOS 风格交通灯，中间应用图标与标题，可拖动。
-    fn title_bar(&self) -> Div {
+    /// 自绘标题栏：左侧应用图标与标题，右侧是 Windows 风格的最小化 / 最大化 / 关闭按钮。
+    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let p = theme::palette();
+        let maximized = window.is_maximized();
         div()
             .flex()
             .flex_row()
             .items_center()
             .h(px(46.0))
             .flex_shrink_0()
-            .px(px(16.0))
             .child(
                 div()
-                    .w(px(64.0))
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(8.0))
-                    .child(traffic_light(
-                        gpui::rgba(0xFF5F_57FF),
-                        WindowControlArea::Close,
-                    ))
-                    .child(traffic_light(
-                        gpui::rgba(0xFEBC_2EFF),
-                        WindowControlArea::Min,
-                    ))
-                    .child(traffic_light(
-                        gpui::rgba(0x28C8_40FF),
-                        WindowControlArea::Max,
-                    )),
-            )
-            .child(
-                div()
-                    .flex_1()
                     .h_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_center()
+                    .pl(px(16.0))
+                    .pr(px(10.0))
                     .gap(px(7.0))
                     .window_control_area(WindowControlArea::Drag)
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::title_drag_mouse_down))
                     .child(app_glyph())
                     .child(
                         div()
@@ -793,7 +761,26 @@ impl Panel {
                             .child("RustShot"),
                     ),
             )
-            .child(div().w(px(64.0)))
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag)
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::title_drag_mouse_down)),
+            )
+            .child(self.caption_button(WindowControlArea::Min, CaptionAction::Min, "\u{E921}", cx))
+            .child(self.caption_button(
+                WindowControlArea::Max,
+                CaptionAction::Max,
+                if maximized { "\u{E923}" } else { "\u{E922}" },
+                cx,
+            ))
+            .child(self.caption_button(
+                WindowControlArea::Close,
+                CaptionAction::Close,
+                "\u{E8BB}",
+                cx,
+            ))
     }
 
     fn menu_bar(&self, cx: &mut Context<Self>) -> Div {
@@ -811,7 +798,7 @@ impl Panel {
                     .items_center()
                     .gap(px(1.0))
                     .p(px(3.0))
-                    .rounded(px(12.0))
+                    .rounded(px(8.0))
                     .bg(gui_theme::surface_soft())
                     .border_1()
                     .border_color(gui_theme::border())
@@ -836,7 +823,7 @@ impl Panel {
             .id(SharedString::from(format!("menu-{label}")))
             .h(px(25.0))
             .px(px(11.0))
-            .rounded(px(9.0))
+            .rounded(px(6.0))
             .flex()
             .items_center()
             .cursor_pointer()
@@ -927,7 +914,7 @@ impl Panel {
             .flex_col()
             .min_w(px(208.0))
             .p(px(6.0))
-            .rounded(px(13.0))
+            .rounded(px(8.0))
             .bg(gui_theme::surface_strong())
             .border_1()
             .border_color(gui_theme::border())
@@ -1070,7 +1057,7 @@ impl Panel {
         div()
             .h(px(29.0))
             .px(px(10.0))
-            .rounded(px(8.0))
+            .rounded(px(6.0))
             .flex()
             .flex_row()
             .items_center()
@@ -1114,7 +1101,7 @@ impl Panel {
             .flex()
             .flex_shrink_0()
             .flex_col()
-            .rounded(px(16.0))
+            .rounded(px(8.0))
             .bg(gui_theme::surface())
             .border_1()
             .border_color(gui_theme::border())
@@ -1175,78 +1162,68 @@ impl Panel {
                     )),
             )
             .child(
-                card.child(card_highlight())
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.0))
-                            .p(px(14.0))
-                            .child(
-                                div()
-                                    .id("save-folder-label")
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(gui_theme::color(p.text_weak))
-                                    .child(tr(strings::SAVE_FOLDER_2))
-                                    .tooltip(move |_, cx| {
-                                        cx.new(|_| HintText {
-                                            text: config_hint.clone().into(),
-                                        })
-                                        .into()
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .h(px(24.0))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .truncate()
-                                            .font_family(gui_theme::MONO)
-                                            .text_size(px(11.5))
-                                            .text_color(gui_theme::color(p.text))
-                                            .child(path),
-                                    )
-                                    .child(self.small_button(
-                                        tr(strings::CHANGE),
-                                        SmallAction::Pick,
-                                        cx,
-                                    ))
-                                    .child(self.small_button(
-                                        tr(strings::OPEN),
-                                        SmallAction::Open,
-                                        cx,
-                                    ))
-                                    .child(self.small_button(
-                                        tr(strings::RESET),
-                                        SmallAction::Reset,
-                                        cx,
-                                    )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h(px(1.0))
-                            .mx(px(14.0))
-                            .bg(gui_theme::border()),
-                    )
-                    .child(
-                        div()
-                            .p(px(14.0))
-                            .pt(px(12.0))
-                            .pb(px(12.0))
-                            .child(self.toggle(
-                                tr(strings::ALSO_SAVE_A_PNG_WHEN_COPYING),
-                                self.auto_save,
-                                cx,
-                            )),
-                    ),
+                card.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .p(px(14.0))
+                        .child(
+                            div()
+                                .id("save-folder-label")
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(gui_theme::color(p.text_weak))
+                                .child(tr(strings::SAVE_FOLDER_2))
+                                .tooltip(move |_, cx| {
+                                    cx.new(|_| HintText {
+                                        text: config_hint.clone().into(),
+                                    })
+                                    .into()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .h(px(24.0))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .font_family(gui_theme::MONO)
+                                        .text_size(px(11.5))
+                                        .text_color(gui_theme::color(p.text))
+                                        .child(path),
+                                )
+                                .child(self.small_button(
+                                    tr(strings::CHANGE),
+                                    SmallAction::Pick,
+                                    cx,
+                                ))
+                                .child(self.small_button(tr(strings::OPEN), SmallAction::Open, cx))
+                                .child(self.small_button(
+                                    tr(strings::RESET),
+                                    SmallAction::Reset,
+                                    cx,
+                                )),
+                        ),
+                )
+                .child(div().h(px(1.0)).mx(px(14.0)).bg(gui_theme::border()))
+                .child(
+                    div()
+                        .p(px(14.0))
+                        .pt(px(12.0))
+                        .pb(px(12.0))
+                        .child(self.toggle(
+                            tr(strings::ALSO_SAVE_A_PNG_WHEN_COPYING),
+                            self.auto_save,
+                            cx,
+                        )),
+                ),
             )
             .child(
                 div()
@@ -1255,7 +1232,7 @@ impl Panel {
                     .flex_col()
                     .gap(px(4.0))
                     .p(px(14.0))
-                    .rounded(px(16.0))
+                    .rounded(px(8.0))
                     .bg(gui_theme::surface_soft())
                     .border_1()
                     .border_color(gui_theme::border())
@@ -1285,7 +1262,7 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = theme::palette();
-        let accent = gui_theme::accent();
+        let accent = gui_theme::accent_fill();
         let icon_color = if primary {
             gpui::white()
         } else {
@@ -1295,14 +1272,8 @@ impl Panel {
             .id(SharedString::from(format!("capture-{title}")))
             .flex_1()
             .h(px(70.0))
-            .rounded(px(16.0))
-            .when(primary, |d| {
-                d.bg(linear_gradient(
-                    160.0,
-                    linear_color_stop(accent.opacity(0.98), 0.0_f32),
-                    linear_color_stop(accent.opacity(0.76), 1.0_f32),
-                ))
-            })
+            .rounded(px(8.0))
+            .when(primary, |d| d.bg(accent))
             .when(!primary, |d| d.bg(gui_theme::surface()))
             .border_1()
             .border_color(if primary {
@@ -1327,9 +1298,7 @@ impl Panel {
                         .border_color(gui_theme::border_bright())
                 })
             })
-            .when(primary, |d| {
-                d.hover(|s| s.shadow(gui_theme::shadow_lg()))
-            })
+            .when(primary, |d| d.hover(|s| s.shadow(gui_theme::shadow_lg())))
             .active(|s| s.opacity(0.9))
             .on_mouse_down(
                 MouseButton::Left,
@@ -1340,7 +1309,7 @@ impl Panel {
             .child(
                 div()
                     .size(px(34.0))
-                    .rounded(px(11.0))
+                    .rounded(px(8.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1383,7 +1352,7 @@ impl Panel {
         div()
             .h(px(22.0))
             .px(px(9.0))
-            .rounded(px(9.0))
+            .rounded(px(5.0))
             .flex()
             .items_center()
             .bg(gui_theme::surface_soft())
@@ -1421,7 +1390,7 @@ impl Panel {
 
     fn toggle(&self, label: &'static str, checked: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = theme::palette();
-        let accent = gui_theme::accent();
+        let accent = gui_theme::accent_fill();
         div()
             .flex()
             .flex_row()
@@ -1480,7 +1449,7 @@ impl Panel {
             div()
                 .h(px(25.0))
                 .px(px(11.0))
-                .rounded(px(10.0))
+                .rounded(px(6.0))
                 .flex()
                 .items_center()
                 .bg(gui_theme::surface_soft())
@@ -1633,35 +1602,13 @@ impl Render for Panel {
             .text_color(gui_theme::color(p.text))
             .text_size(px(12.5))
             .font_family(gui_theme::FONT)
-            .child(
-                img(gui_theme::wallpaper())
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .w_full()
-                    .h_full()
-                    .object_fit(ObjectFit::Fill),
-            )
-            .child(self.sheen())
-            .child(self.title_bar())
+            .child(self.title_bar(window, cx))
             .child(self.menu_bar(cx))
             .children((self.menu.is_some()).then(|| self.menu_dropdown(cx)))
             .child(self.body(cx))
             .child(self.footer(cx))
             .children(self.dialog_layer(window, cx))
     }
-}
-
-/// 玻璃卡片顶部的 1px 高光，模拟光线在边缘的折射。
-fn card_highlight() -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left(px(14.0))
-        .right(px(14.0))
-        .h(px(1.0))
-        .bg(gui_theme::border_bright())
-        .opacity(0.7)
 }
 
 fn menu_separator() -> Div {
@@ -1672,31 +1619,120 @@ fn menu_separator() -> Div {
         .bg(gui_theme::border())
 }
 
-fn traffic_light(color: Rgba, area: WindowControlArea) -> Div {
-    div()
-        .size(px(12.0))
-        .rounded_full()
-        .bg(color)
-        .border_1()
-        .border_color(gui_theme::black_alpha(24))
-        .cursor_pointer()
-        .window_control_area(area)
-        .hover(|s| s.opacity(0.82))
+impl Panel {
+    /// Windows 风格的标题栏按钮：最小化 / 最大化 / 关闭。
+    fn caption_button(
+        &self,
+        area: WindowControlArea,
+        action: CaptionAction,
+        glyph: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let close = action == CaptionAction::Close;
+        let icon = gui_theme::color(crate::theme::palette().text);
+        let hover_bg = if close {
+            gpui::rgba(0xC42B_1CFF)
+        } else if gui_theme::dark() {
+            gui_theme::white_alpha(20)
+        } else {
+            gui_theme::black_alpha(16)
+        };
+        div()
+            .w(px(46.0))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .window_control_area(area)
+            .text_color(icon)
+            .hover(move |s| {
+                let s = s.bg(hover_bg);
+                if close {
+                    s.text_color(gui_theme::white_alpha(255))
+                } else {
+                    s
+                }
+            })
+            // 主面板根节点跟踪焦点，会在鼠标按下时 prevent_default，从而拦截
+            // Windows 对自绘标题栏按钮的默认处理，所以这里显式执行窗口操作。
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |panel, _: &MouseUpEvent, window, cx| {
+                    cx.stop_propagation();
+                    panel.caption_action(action, window, cx);
+                }),
+            )
+            .child(
+                div()
+                    .font_family(gui_theme::ICON_FONT)
+                    .text_size(px(10.0))
+                    .child(glyph),
+            )
+    }
+
+    fn caption_action(
+        &mut self,
+        action: CaptionAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            CaptionAction::Min => window.minimize_window(),
+            CaptionAction::Max | CaptionAction::Close => {
+                let Some(hwnd) = crate::platform::win::find_by_title(crate::app::panel_title())
+                else {
+                    return;
+                };
+                if action == CaptionAction::Max {
+                    crate::platform::win::toggle_maximize(hwnd);
+                } else {
+                    crate::platform::win::close_window(hwnd);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// 标题栏拖动：双击切换最大化，单击交给系统开始拖动。
+    fn title_drag_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        let now = Instant::now();
+        let prev = self.title_click.take();
+        // 第一下会启动系统拖动，窗口可能已经跟着鼠标挪了几像素，所以容差放宽。
+        let double_click = prev.is_some_and(|(at, pos)| {
+            now.duration_since(at) <= Duration::from_millis(400)
+                && (pos.x - event.position.x).abs() <= px(32.0)
+                && (pos.y - event.position.y).abs() <= px(32.0)
+        });
+        let Some(hwnd) = crate::platform::win::find_by_title(crate::app::panel_title()) else {
+            return;
+        };
+        if double_click {
+            crate::platform::win::toggle_maximize(hwnd);
+            cx.notify();
+        } else {
+            self.title_click = Some((now, event.position));
+            crate::platform::win::begin_window_drag(hwnd);
+        }
+    }
 }
 
 fn app_glyph() -> Div {
     div()
         .size(px(17.0))
-        .rounded(px(5.0))
+        .rounded(px(4.0))
         .flex()
         .items_center()
         .justify_center()
-        .bg(linear_gradient(
-            145.0,
-            linear_color_stop(gpui::rgba(0x6AA8_FFFF), 0.0_f32),
-            linear_color_stop(gpui::rgba(0x8B6B_FFFF), 1.0_f32),
-        ))
-        .shadow(gui_theme::shadow_sm())
+        .bg(gui_theme::accent_fill())
         .child(
             div()
                 .size(px(7.0))
@@ -1713,14 +1749,14 @@ struct HintText {
 impl Render for HintText {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .px(px(9.0))
-            .py(px(5.0))
-            .rounded(px(8.0))
-            .bg(gpui::rgba(0x1F23_29F2))
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(6.0))
+            .bg(gui_theme::surface_strong())
             .border_1()
-            .border_color(gui_theme::white_alpha(24))
-            .shadow(gui_theme::shadow_sm())
-            .text_color(gpui::white())
+            .border_color(gui_theme::border())
+            .shadow(gui_theme::shadow_md())
+            .text_color(gui_theme::color(theme::palette().text))
             .text_size(px(11.5))
             .child(self.text.clone())
     }

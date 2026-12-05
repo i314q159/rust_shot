@@ -67,12 +67,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'cargo fmt --check 失败' }
           cargo clippy --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { throw 'cargo clippy 有告警' }
-          cargo clippy --all-targets --features gpui-ui -- -D warnings
-          if ($LASTEXITCODE -ne 0) { throw 'cargo clippy (gpui-ui) 有告警' }
           cargo test
           if ($LASTEXITCODE -ne 0) { throw 'cargo test 失败' }
-          cargo test --features gpui-ui
-          if ($LASTEXITCODE -ne 0) { throw 'cargo test (gpui-ui) 失败' }
 
       - name: 安装 Inno Setup 6
         shell: pwsh
@@ -91,13 +87,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           pwsh -NoProfile -File installer\windows\build.ps1 -NoInstall
           if ($LASTEXITCODE -ne 0) { throw "installer\windows\build.ps1 失败（exit $LASTEXITCODE）" }
-          pwsh -NoProfile -File installer\windows\build.ps1 -Gpui -NoInstall
-          if ($LASTEXITCODE -ne 0) { throw "installer\windows\build.ps1 -Gpui 失败（exit $LASTEXITCODE）" }
           foreach ($f in @(
             'outputs\rust_shot.exe',
-            "outputs\RustShot-Setup-$env:VERSION.exe",
-            'outputs\rust_shot_gpui.exe',
-            "outputs\RustShot-GPUI-Setup-$env:VERSION.exe"
+            "outputs\RustShot-Setup-$env:VERSION.exe"
           )) {
             if (-not (Test-Path -LiteralPath $f)) { throw "缺少产物：$f" }
           }
@@ -143,8 +135,6 @@ jobs:
           set -euo pipefail
           setup_name="RustShot-Setup-${VERSION}.exe"
           setup_md="$(du -h "dist/${setup_name}" | cut -f1)"
-          gpui_setup="RustShot-GPUI-Setup-${VERSION}.exe"
-          gpui_md="$(du -h "dist/${gpui_setup}" | cut -f1)"
 
           if prev="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null)"; then
             log_title="自 ${prev} 起的变更"
@@ -167,8 +157,7 @@ jobs:
 
           | 文件 | 说明 |
           | --- | --- |
-          | \`${setup_name}\` | Windows 安装包（${setup_md}）：装到 \`C:\\Program Files\\RustShot\` |
-          | \`${gpui_setup}\` | GPUI 预览版安装包（${gpui_md}）：界面用 GPUI 重写，功能对齐 |
+          | \`${setup_name}\` | Windows 安装包（${setup_md}）：GPUI 界面，装到 \`C:\\Program Files\\RustShot\` |
           | \`SHA256SUMS.txt\` | 安装包的 SHA-256 |
 
           ## 安装
@@ -202,7 +191,6 @@ jobs:
           body_path: release-notes.md
           files: |
             dist/RustShot-Setup-${{ needs.version.outputs.version }}.exe
-            dist/RustShot-GPUI-Setup-${{ needs.version.outputs.version }}.exe
             dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           prerelease: ${{ contains(github.ref_name, '-') }}

@@ -1,4 +1,6 @@
-use super::*;
+use std::path::PathBuf;
+
+use crate::config::i18n::{strings, tr, tr1};
 
 pub(crate) fn copy_and_save(
     img: &image::RgbaImage,

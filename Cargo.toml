@@ -7,20 +7,15 @@ authors = ["RustShot"]
 license = "MIT"
 
 [dependencies]
-eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts"] }
-egui = "0.37"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 arboard = "3.7"
 rfd = "0.18"
 tiny-skia = "0.12"
 fontdue = "0.9"
+unicode-segmentation = "1"
 tray-icon = "0.26"
 muda = "0.21"
-gpui = { version = "0.2.2", default-features = false, optional = true }
-
-[features]
-default = []
-gpui-ui = ["dep:gpui"]
+gpui = { version = "0.2.2", default-features = false }
 
 [build-dependencies]
 winres = "0.1"
@@ -43,6 +38,11 @@ features = [
   "Win32_System_Registry",
   "Win32_Globalization",
 ]
+
+[profile.dev.package.tiny-skia]
+# 开发构建下实时标注预览走同一套 tiny-skia 合成；默认 opt-level=0 会让
+# 大选区每次鼠标移动耗时 40ms+，单独优化该依赖即可恢复流畅。
+opt-level = 3
 
 [profile.release]
 opt-level = 3

@@ -23,11 +23,12 @@ pub fn run(start: Start) {
             window_min_size: Some(size(px(400.0), px(300.0))),
             titlebar: Some(TitlebarOptions {
                 title: Some(crate::app::panel_title().into()),
-                // 隐藏系统标题栏，改用自绘的交通灯标题栏；DWM 亚克力为整窗提供模糊。
+                // 隐藏系统标题栏，改用自绘的 Windows 风格标题栏。
                 appears_transparent: true,
                 ..Default::default()
             }),
-            window_background: WindowBackgroundAppearance::Blurred,
+            // 面板自己绘制 Mica 纯色底，不再依赖系统亚克力（DirectComposition 下不稳定）。
+            window_background: WindowBackgroundAppearance::Opaque,
             app_id: Some("rustshot".to_owned()),
             ..Default::default()
         };

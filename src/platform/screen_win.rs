@@ -134,7 +134,6 @@ pub fn capture(region: PhysRect) -> Option<Frame> {
             w: w as u32,
             h: h as u32,
             rgba: buf,
-            origin: region,
         })
     }
 }

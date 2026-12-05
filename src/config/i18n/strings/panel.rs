@@ -201,20 +201,20 @@ pub const THE_FOLDER_PICKER_IS_ALREADY_OPEN: Text = Text {
 
 pub const HELP_MESSAGE: Text = Text {
     zh: "RustShot\n\n\
-         无参数            启动后常驻托盘（不弹主面板；已在运行则静默退出）\n\
+         无参数            启动并显示主面板（已在运行则静默退出）\n\
          --panel, --show   启动并显示主面板\n\
          --capture, -c     立即区域截图\n\
          --full, -f        立即全屏截图到剪贴板\n\
          --check-update    检查更新（发现新版本时按 auto_update 设置处理）\n\
-         --tray, --silent  同“无参数”，开机自启用\n\n\
+         --tray, --silent  启动后常驻托盘（开机自启用）\n\n\
          全局热键：F1 区域截图 · F2 全屏 · Ctrl+Alt+Q 退出",
     en: "RustShot\n\n\
-         (no args)         start in the tray (already running: exit quietly)\n\
+         (no args)         start with the main panel (already running: exit quietly)\n\
          --panel, --show   start with the main panel\n\
          --capture, -c     region capture right away\n\
          --full, -f        full screen to the clipboard (no overlay)\n\
          --check-update    check for updates (honours auto_update)\n\
-         --tray, --silent  same as no arguments (used by autostart)\n\n\
+         --tray, --silent  start in the tray (used by autostart)\n\n\
          Hotkeys: F1 region - F2 full screen - Ctrl+Alt+Q quit",
 };
 

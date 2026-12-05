@@ -58,13 +58,12 @@ if (-not $versionMatch.Success) {
 }
 
 $version = $versionMatch.Groups[1].Value
-$variant = if ($Gpui) { 'GPUI' } else { 'egui' }
-Write-Host "RustShot $version ($variant)"
+if ($Gpui) {
+    Write-Host '提示：GPUI 现已是唯一界面，-Gpui 参数不再需要。'
+}
+Write-Host "RustShot $version (GPUI)"
 
 $cargoArgs = @('build', '--release')
-if ($Gpui) {
-    $cargoArgs += @('--features', 'gpui-ui')
-}
 
 Push-Location $root
 try {
@@ -79,7 +78,7 @@ finally {
 
 $exe = Join-Path $root 'target\release\rust_shot.exe'
 $outputs = Join-Path $root 'outputs'
-$outputName = if ($Gpui) { 'rust_shot_gpui.exe' } else { 'rust_shot.exe' }
+$outputName = 'rust_shot.exe'
 New-Item -ItemType Directory -Force -Path $outputs | Out-Null
 Copy-Item -LiteralPath $exe -Destination (Join-Path $outputs $outputName) -Force
 Write-Host "已复制 $(Join-Path $outputs $outputName)"
@@ -101,15 +100,12 @@ $isccArgs = @(
     (Join-Path $PSScriptRoot 'rust_shot.iss'),
     "/DMyAppVersion=$version"
 )
-if ($Gpui) {
-    $isccArgs += @('/DMySetupSuffix=-GPUI', '/DMyAppArgs=--gpui')
-}
 & $iscc @isccArgs
 if ($LASTEXITCODE -ne 0) {
     throw "ISCC 编译失败（exit $LASTEXITCODE）"
 }
 
-$setupName = if ($Gpui) { "RustShot-GPUI-Setup-$version.exe" } else { "RustShot-Setup-$version.exe" }
+$setupName = "RustShot-Setup-$version.exe"
 $setup = Join-Path $outputs $setupName
 if (-not (Test-Path -LiteralPath $setup)) {
     throw "未生成 $setup"
@@ -169,6 +165,6 @@ $installedExe = 'C:\Program Files\RustShot\rust_shot.exe'
 if (-not (Test-Path -LiteralPath $installedExe)) {
     throw "找不到已安装的程序：$installedExe"
 }
-$launchArgs = if ($Gpui) { @('--gpui', '--tray') } else { @('--tray') }
+$launchArgs = @('--panel')
 Start-Process -FilePath $installedExe -ArgumentList $launchArgs
 Write-Host "已启动 $installedExe（$($launchArgs -join ' ')）"

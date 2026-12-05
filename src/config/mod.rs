@@ -53,13 +53,6 @@ fn fallback_path() -> PathBuf {
     fallback_dir().join(CONFIG_FILE)
 }
 
-pub fn exists() -> bool {
-    [path(), Some(fallback_path())]
-        .into_iter()
-        .flatten()
-        .any(|p| p.exists())
-}
-
 pub fn expand_env(value: &str) -> PathBuf {
     PathBuf::from(expand_percent(value))
 }
