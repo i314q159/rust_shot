@@ -34,7 +34,11 @@ impl Panel {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(gpui::rgba(0x0000_0033))
+                    .bg(if gui_theme::dark() {
+                        gpui::rgba(0x0000_004D)
+                    } else {
+                        gpui::rgba(0x0B12_201F)
+                    })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseDownEvent, _window, cx| {
@@ -51,18 +55,28 @@ impl Panel {
 
     fn dialog_shell(&self, title: String, width: Pixels, cx: &mut Context<Self>) -> Div {
         let p = theme::palette();
-        let hover = gui_theme::color(p.widget_hover);
+        let hover = gui_theme::surface_hover();
         div()
+            .relative()
             .w(width)
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .p(px(14.0))
-            .rounded(px(10.0))
-            .bg(gui_theme::color(p.card))
+            .gap(px(10.0))
+            .p(px(18.0))
+            .rounded(px(20.0))
+            .bg(gui_theme::surface_strong())
             .border_1()
-            .border_color(gui_theme::color(p.line))
-            .shadow_lg()
+            .border_color(gui_theme::border())
+            .shadow(gui_theme::shadow_lg())
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(1.0))
+                    .bg(gui_theme::border_bright()),
+            )
             .child(
                 div()
                     .flex()
@@ -78,15 +92,15 @@ impl Panel {
                     )
                     .child(
                         div()
-                            .size(px(22.0))
-                            .rounded(px(4.0))
+                            .size(px(24.0))
+                            .rounded_full()
                             .flex()
                             .items_center()
                             .justify_center()
                             .text_size(px(12.0))
                             .text_color(gui_theme::color(p.text_weak))
                             .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
+                            .hover(move |s| s.bg(hover).text_color(gui_theme::color(p.text)))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _: &MouseDownEvent, _window, cx| {
@@ -101,7 +115,7 @@ impl Panel {
 
     fn license_card(&self, cx: &mut Context<Self>) -> Div {
         let p = theme::palette();
-        let hover = gui_theme::color(p.widget_hover);
+        let hover = gui_theme::surface_hover();
 
         self.dialog_shell(tr(strings::LICENSE_MIT).to_owned(), px(430.0), cx)
             .child(
@@ -123,9 +137,9 @@ impl Panel {
                     .track_scroll(&self.license_scroll)
                     .p(px(8.0))
                     .rounded(px(6.0))
-                    .bg(gui_theme::color(p.hint))
+                    .bg(gui_theme::surface_soft())
                     .border_1()
-                    .border_color(gui_theme::color(p.line))
+                    .border_color(gui_theme::border())
                     .font_family(gui_theme::MONO)
                     .text_size(px(11.5))
                     .text_color(gui_theme::color(p.text))
@@ -144,9 +158,9 @@ impl Panel {
                             .rounded(px(5.0))
                             .flex()
                             .items_center()
-                            .bg(gui_theme::color(p.widget))
+                            .bg(gui_theme::surface_soft())
                             .border_1()
-                            .border_color(gui_theme::color(p.line))
+                            .border_color(gui_theme::border())
                             .text_size(px(12.0))
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
@@ -282,9 +296,9 @@ impl Panel {
                             .rounded(px(5.0))
                             .flex()
                             .items_center()
-                            .bg(gui_theme::color(p.widget))
+                            .bg(gui_theme::surface_soft())
                             .border_1()
-                            .border_color(gui_theme::color(p.line))
+                            .border_color(gui_theme::border())
                             .text_size(px(12.0))
                             .cursor_pointer()
                             .on_mouse_down(
@@ -302,7 +316,7 @@ impl Panel {
     fn radio_row(&self, mode: u8, label: String, cx: &mut Context<Self>) -> AnyElement {
         let p = theme::palette();
         let selected = self.proxy_mode == mode;
-        let hover = gui_theme::color(p.widget_hover);
+        let hover = gui_theme::surface_hover();
         div()
             .h(px(22.0))
             .flex()
@@ -374,7 +388,7 @@ impl Panel {
             .rounded(px(5.0))
             .flex()
             .items_center()
-            .bg(gui_theme::color(p.widget))
+            .bg(gui_theme::surface_soft())
             .border_1()
             .border_color(if focused {
                 gui_theme::color(p.accent)
@@ -465,7 +479,7 @@ impl Panel {
 
     fn update_card(&self, cx: &mut Context<Self>) -> Div {
         let p = theme::palette();
-        let hover = gui_theme::color(p.widget_hover);
+        let hover = gui_theme::surface_hover();
         let current = self.update.clone();
         let release_url = match &current {
             UpdateStatus::Newer(rel) => rel.url.clone(),
@@ -505,7 +519,7 @@ impl Panel {
                             .size(px(15.0))
                             .rounded(px(3.0))
                             .border_1()
-                            .border_color(gui_theme::color(p.line))
+                            .border_color(gui_theme::border())
                             .flex()
                             .items_center()
                             .justify_center()
@@ -575,9 +589,9 @@ impl Panel {
                         .overflow_y_scroll()
                         .p(px(8.0))
                         .rounded(px(6.0))
-                        .bg(gui_theme::color(p.hint))
+                        .bg(gui_theme::surface_soft())
                         .border_1()
-                        .border_color(gui_theme::color(p.line))
+                        .border_color(gui_theme::border())
                         .font_family(gui_theme::MONO)
                         .text_size(px(11.0))
                         .child(rel.notes.clone())
@@ -678,9 +692,9 @@ impl Panel {
                             .rounded(px(6.0))
                             .flex()
                             .items_center()
-                            .bg(gui_theme::color(p.widget))
+                            .bg(gui_theme::surface_soft())
                             .border_1()
-                            .border_color(gui_theme::color(p.line))
+                            .border_color(gui_theme::border())
                             .text_size(px(12.5))
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
@@ -734,7 +748,7 @@ impl Panel {
                             .h(px(6.0))
                             .w_full()
                             .rounded(px(3.0))
-                            .bg(gui_theme::color(p.widget))
+                            .bg(gui_theme::surface_soft())
                             .child(
                                 div()
                                     .h_full()
@@ -782,22 +796,25 @@ fn dialog_button(
     on_click: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     let p = theme::palette();
-    let hover = gui_theme::color(p.widget_hover);
+    let hover = gui_theme::surface_hover();
     div()
-        .h(px(26.0))
-        .px(px(10.0))
-        .rounded(px(6.0))
+        .h(px(29.0))
+        .px(px(13.0))
+        .rounded(px(10.0))
         .flex()
         .items_center()
         .text_size(px(12.5))
         .cursor_pointer()
         .when(primary, |d| {
-            d.bg(gui_theme::color(p.accent)).text_color(gpui::white())
+            d.bg(gui_theme::color(p.accent))
+                .text_color(gpui::white())
+                .shadow(gui_theme::shadow_sm())
+                .hover(|s| s.opacity(0.92))
         })
         .when(!primary, |d| {
-            d.bg(gui_theme::color(p.widget))
+            d.bg(gui_theme::surface_soft())
                 .border_1()
-                .border_color(gui_theme::color(p.line))
+                .border_color(gui_theme::border())
                 .hover(move |s| s.bg(hover))
         })
         .on_mouse_down(MouseButton::Left, on_click)

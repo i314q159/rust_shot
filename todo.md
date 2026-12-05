@@ -8,12 +8,14 @@
 ## 已完成
 
 ### 工程接入
+
 - [x] 新增可选依赖 `gpui = 0.2.2` 与 feature `gpui-ui`；未启用时 egui 版本行为不变。
 - [x] `src/main.rs` 增加 `--gpui` 启动分支，`src/gpui_ui/` 仅在 feature 下编译。
 - [x] `build.rs` + `assets/windows.manifest`：嵌入 Common-Controls v6 与 PerMonitorV2，修复 GPUI（windows crate）调用 `TaskDialogIndirect` 时的 `STATUS_ENTRYPOINT_NOT_FOUND`。
 - [x] `src/app/mod.rs` 的 `files` 模块改为 `pub(crate)`，供 GPUI 复用保存/剪贴板逻辑。
 
 ### 主面板（`src/gpui_ui/panel.rs`）
+
 - [x] 470×460 无边框窗口、标题栏、整体布局与 egui 版本一致。
 - [x] 区域截图 / 全屏截图按钮（F1 / F2）。
 - [x] 保存目录显示、更改目录（原生对话框）、重置为默认。
@@ -25,6 +27,7 @@
 - [x] 截图前隐藏面板、DWM cloak、80ms 等画面消失后 BitBlt 抓屏；结束后 `activate_window()` 恢复面板。
 
 ### 覆盖层（`src/gpui_ui/overlay.rs`）
+
 - [x] 全屏冻结画面、`RenderImage` 显示、缩放/DPI 换算。
 - [x] 拖拽选区、点选悬停窗口、8 个控制点缩放、选区拖动、尺寸标签。
 - [x] 选区外暗色遮罩（alpha 64 / 无选区 52）。
@@ -34,6 +37,7 @@
 - [x] 截图后按原状态恢复面板。
 
 ### 标注
+
 - [x] 矩形、箭头、画笔（采样点）、马赛克（9px 色块、15px 笔刷半径）、序号、文字。
 - [x] 文字浮层编辑框：回车提交、Esc 取消、退格、Ctrl+V 粘贴、点击别处提交；空文字自动丢弃。
 - [x] 撤销按钮与 Ctrl+Z。
@@ -41,6 +45,7 @@
 - [x] 选区内的实时预览：`shapes::render` 只渲染选区范围并作为图片叠加；正在输入的文字不参与合成。
 
 ### 托盘 / 热键 / 单实例（2026-12-04）
+
 - [x] GPUI 主面板接入托盘图标与右键菜单（区域截图 / 全屏 / 显示面板 / 退出）。
 - [x] 主面板/覆盖层共用 `app::worker`：全局热键 F1、F2、Ctrl+Alt+S、Ctrl+Alt+Q 生效。
 - [x] GPUI 路径接入单实例互斥与命令行转发；`--panel` 转发后会自动取消托盘 cloak。
@@ -50,6 +55,7 @@
 - [x] `--apply-update` helper 重启时保留 `--gpui`。
 
 ### 覆盖层修正（2026-12-04）
+
 - [x] **实时预览 R/B 颠倒已修复**：`render_image` 统一把 RGBA 转成 GPUI `RenderImage` 需要的 BGRA；截图确认预览中的红色矩形显示为红色。
 - [x] 无选区时 Enter / Ctrl+C 导出整屏（与 egui 一致）。
 - [x] 右键：文字编辑中提交文字，否则取消截图。
@@ -60,12 +66,14 @@
 - [x] F2 按钮/菜单改为打开整屏覆盖层（与 egui 一致）；CLI `--full` 与 IPC `CMD_FULL` 仍是直接整屏复制。
 
 ### 构建 / 打包（2026-12-04）
+
 - [x] `build.ps1 -Gpui -NoInstall` 可产出 `outputs\rust_shot_gpui.exe` 与 `outputs\RustShot-GPUI-Setup-0.1.12.exe`。
 - [x] 修复 ISCC 输出名：`RustShot{#Suffix}-Setup-{version}`，GPUI 后缀才生成 `RustShot-GPUI-Setup-*`。
 - [x] 默认 `build.ps1 -NoInstall` 仍产出 `RustShot-Setup-0.1.12.exe`。
 - [x] `cargo build --release`（默认）与 `--features gpui-ui` 均通过。
 
 ### 已验证（合成窗口消息，不占用真实鼠标键盘）
+
 - [x] 面板启动、单实例转发（第二个实例退出、首个实例取消 cloak）。
 - [x] `--tray` 启动后窗口 cloak=1；转发 `--panel` 后 cloak=0。
 - [x] WM_CLOSE 关窗后进程存活且 cloak=1。
@@ -85,10 +93,12 @@
 ## 待完成
 
 ### 已知问题
+
 - [ ] debug 构建下每次鼠标移动都对选区重新 `shapes::render`，大选区可能卡顿；需要做节流/脏区域或 release 下确认。
 - [x] GPUI 构建自更新改用 `RustShot-GPUI-Setup-<版本>.exe`（`cfg!(feature = "gpui-ui")`）；release.yml 同时构建/上传两个安装包，并把 `clippy --features gpui-ui` 加入质量门。
 
 ### 与 egui 版本对齐的剩余操作
+
 - [ ] 覆盖层文字编辑细节：IME 输入法、代理对/组合字符、长文本换行/滚动。
 - [ ] 选区移动/缩放时标注不跟随（已核对 egui 同样固定物理坐标，行为一致；补一次视觉确认即可）。
 - [ ] 多显示器与不同 DPI 缩放下的覆盖层/工具栏/文字尺寸回归。
@@ -96,6 +106,9 @@
 - [ ] 把 GPUI 冒烟脚本整理进 `tests/`（当前脚本在 `%TEMP%\rustshot_gpui_loop\`）。
 
 ## 备注
+
 - 未启用 `gpui-ui` 时，所有改动对 egui 版本无行为影响。
 - 不要提交时混入测试脚本（脚本放在 `%TEMP%`，不在仓库内）。
 - 用户机器上常驻安装版 `C:\Program Files\RustShot\rust_shot.exe`，测试时只启动/结束 `target\debug\rust_shot.exe` 实例。
+
+- [x] apple 公司的ui设计，要有玻璃质感（极光壁纸 + 半透明玻璃卡片 + 圆角窗口 + macOS 交通灯）

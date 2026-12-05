@@ -7,10 +7,10 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyWindowHandle, App, BorderStyle, Bounds, Context, CursorStyle, Div, Edges,
-    ElementInputHandler, EntityInputHandler, FocusHandle, Focusable, Hsla, IntoElement,
+    ElementInputHandler, EntityInputHandler, FocusHandle, Focusable, FontWeight, Hsla, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PaintQuad, PathBuilder,
     Pixels, Render, RenderImage, Stateful, StyledImage, UTF16Selection, Window, canvas, div, img,
-    point, px, size,
+    linear_color_stop, linear_gradient, point, px, size,
 };
 
 use crate::capture::overlay::{Export, PALETTE, Tool, WIDTHS};
@@ -29,7 +29,7 @@ const ACTION_W: f32 = 48.0;
 const DIVIDER_W: f32 = 9.0;
 const GAP: f32 = 2.0;
 const PAD_X: f32 = 8.0;
-const TOOLBAR_H: f32 = 40.0;
+const TOOLBAR_H: f32 = 42.0;
 const TOOLBAR_GAP: f32 = 10.0;
 const MOSAIC_CELL: f32 = 9.0;
 
@@ -160,12 +160,27 @@ struct OverlayInit {
     full_sel: bool,
 }
 
+/// 选区内的标注预览。绘制时按选区尺寸渲染；移动/缩放选区时标注不变，
+/// 直接复用整屏合成图并裁切，避免每次鼠标移动都重跑 `shapes::render`。
+enum Preview {
+    Region {
+        rect: RectF,
+        image: Arc<RenderImage>,
+    },
+    FullFrame {
+        rect: RectF,
+        image: Arc<RenderImage>,
+    },
+}
+
 pub(super) struct Overlay {
     frame: Arc<Frame>,
     scale: f32,
     win_w: f32,
     win_h: f32,
     image: Arc<RenderImage>,
+    /// 整屏截图的低分辨率模糊版本，用作工具栏玻璃的模糊底。
+    backdrop: Arc<RenderImage>,
 
     panel: gpui::WeakEntity<Panel>,
     panel_window: AnyWindowHandle,
@@ -182,7 +197,9 @@ pub(super) struct Overlay {
     width: f32,
 
     shapes: Vec<Shape>,
-    preview: Option<(RectF, Arc<RenderImage>)>,
+    preview: Option<Preview>,
+    /// 整屏标注合成缓存，只在移动/缩放选区期间使用。
+    composite: Option<Arc<RenderImage>>,
     mosaic_seen: HashSet<(i32, i32)>,
     counter: u32,
     text_idx: Option<usize>,
@@ -200,6 +217,78 @@ fn render_image(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
         pixel.swap(0, 2);
     }
     Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
+}
+
+/// 缩小 + 两次盒式模糊，得到工具条后面「毛玻璃」的底图。
+/// 缩小后再模糊，用很小的代价就能得到大半径的模糊效果。
+fn blurred_backdrop(rgba: &image::RgbaImage) -> Arc<RenderImage> {
+    let (w, h) = rgba.dimensions();
+    let small_w = (w / 10).clamp(24, 480);
+    let small_h = ((h as f32 * small_w as f32 / w as f32).round() as u32).max(16);
+    let mut small = image::imageops::resize(
+        rgba,
+        small_w,
+        small_h,
+        image::imageops::FilterType::Triangle,
+    );
+    box_blur(&mut small, 4);
+    render_image(small)
+}
+
+fn box_blur(img: &mut image::RgbaImage, radius: i32) {
+    let (w, h) = img.dimensions();
+    if radius <= 0 || w == 0 || h == 0 {
+        return;
+    }
+    let mut tmp = img.clone();
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = [0u32; 4];
+            let mut n = 0u32;
+            for dx in -radius..=radius {
+                let sx = (x as i32 + dx).clamp(0, w as i32 - 1) as u32;
+                let p = img.get_pixel(sx, y);
+                for c in 0..4 {
+                    acc[c] += p[c] as u32;
+                }
+                n += 1;
+            }
+            tmp.put_pixel(
+                x,
+                y,
+                image::Rgba([
+                    (acc[0] / n) as u8,
+                    (acc[1] / n) as u8,
+                    (acc[2] / n) as u8,
+                    (acc[3] / n) as u8,
+                ]),
+            );
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = [0u32; 4];
+            let mut n = 0u32;
+            for dy in -radius..=radius {
+                let sy = (y as i32 + dy).clamp(0, h as i32 - 1) as u32;
+                let p = tmp.get_pixel(x, sy);
+                for c in 0..4 {
+                    acc[c] += p[c] as u32;
+                }
+                n += 1;
+            }
+            img.put_pixel(
+                x,
+                y,
+                image::Rgba([
+                    (acc[0] / n) as u8,
+                    (acc[1] / n) as u8,
+                    (acc[2] / n) as u8,
+                    (acc[3] / n) as u8,
+                ]),
+            );
+        }
+    }
 }
 
 /// 文本按字符（而非字节）编辑，插入/删除前先换算成 UTF-8 字节偏移。
@@ -292,6 +381,7 @@ impl Overlay {
     fn new(init: OverlayInit, cx: &mut Context<Self>) -> Self {
         let rgba = image::RgbaImage::from_raw(init.frame.w, init.frame.h, init.frame.rgba.clone())
             .unwrap_or_else(|| image::RgbaImage::new(init.frame.w.max(1), init.frame.h.max(1)));
+        let backdrop = blurred_backdrop(&rgba);
         let image = render_image(rgba);
         let scale = init.scale.max(0.5);
         let win_w = init.frame.w as f32 / scale;
@@ -304,6 +394,7 @@ impl Overlay {
             frame: init.frame,
             scale,
             image,
+            backdrop,
             panel: init.panel,
             panel_window: init.panel_window,
             busy: init.busy,
@@ -318,6 +409,7 @@ impl Overlay {
             width: WIDTHS[1],
             shapes: Vec::new(),
             preview: None,
+            composite: None,
             mosaic_seen: HashSet::new(),
             counter: 0,
             text_idx: None,
@@ -382,6 +474,7 @@ impl Overlay {
     fn begin_selection(&mut self, p: (f32, f32), cx: &mut Context<Self>) {
         self.drag = Drag::Select { anchor: p };
         self.sel = Some(RectF::new(p.0, p.1, 0.0, 0.0));
+        self.preview = None;
         self.toolbar_above = p.1 > self.win_h * 0.5;
         cx.notify();
     }
@@ -409,17 +502,25 @@ impl Overlay {
             Drag::Draw => {
                 let p = self.to_phys(p);
                 self.update_shape(p);
+                self.rebuild_preview();
+                cx.notify();
+                return;
             }
             Drag::None => {
                 cx.notify();
                 return;
             }
         }
-        self.rebuild_preview();
+        // 选区几何变化不影响标注内容：裁切缓存的整屏合成图即可。
+        self.update_geometry_preview();
         cx.notify();
     }
 
     fn on_mouse_up(&mut self, _event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let settled = matches!(
+            self.drag,
+            Drag::Select { .. } | Drag::Move { .. } | Drag::Resize { .. }
+        );
         match self.drag {
             Drag::Select { .. } => {
                 let clicked = self.sel.is_none_or(|s| s.w <= 3.0 && s.h <= 3.0);
@@ -434,6 +535,10 @@ impl Overlay {
             _ => {}
         }
         self.drag = Drag::None;
+        if settled {
+            // 拖动结束后释放整屏缓存，回到按选区尺寸渲染。
+            self.composite = None;
+        }
         self.rebuild_preview();
         cx.notify();
     }
@@ -505,6 +610,8 @@ impl Overlay {
     }
 
     fn rebuild_preview(&mut self) {
+        // 标注变化后整屏缓存失效。
+        self.composite = None;
         let Some(sel) = self.sel else {
             self.preview = None;
             return;
@@ -536,8 +643,34 @@ impl Overlay {
         } else {
             shapes::render(&self.frame, rect, &self.shapes)
         };
-        let image = render_image(img);
-        self.preview = Some((sel, image));
+        self.preview = Some(Preview::Region {
+            rect: sel,
+            image: render_image(img),
+        });
+    }
+
+    /// 选区移动/缩放时的预览：标注内容没变，只看整屏合成图在选区内的部分。
+    /// 整屏合成图按需构建一次，后续鼠标移动不再触发 `shapes::render`。
+    fn update_geometry_preview(&mut self) {
+        let Some(sel) = self.sel else {
+            self.preview = None;
+            return;
+        };
+        if self.shapes.is_empty() || sel.w < 0.5 || sel.h < 0.5 {
+            self.preview = None;
+            return;
+        }
+
+        let image = match self.composite.clone() {
+            Some(image) => image,
+            None => {
+                let full = PhysRect::new(0, 0, self.frame.w as i32, self.frame.h as i32);
+                let image = render_image(shapes::render(&self.frame, full, &self.shapes));
+                self.composite = Some(image.clone());
+                image
+            }
+        };
+        self.preview = Some(Preview::FullFrame { rect: sel, image });
     }
 
     fn start_shape(&mut self, p: (f32, f32), cx: &mut Context<Self>) {
@@ -1082,15 +1215,41 @@ impl Overlay {
     }
 
     fn preview_layer(&self) -> Option<AnyElement> {
-        let (rect, image) = self.preview.as_ref()?;
+        let (rect, image, full_frame) = match self.preview.as_ref()? {
+            Preview::Region { rect, image } => (rect, image, false),
+            Preview::FullFrame { rect, image } => (rect, image, true),
+        };
+        if !full_frame {
+            return Some(
+                img(image.clone())
+                    .absolute()
+                    .left(px(rect.x))
+                    .top(px(rect.y))
+                    .w(px(rect.w.max(0.0)))
+                    .h(px(rect.h.max(0.0)))
+                    .object_fit(ObjectFit::Fill)
+                    .into_any_element(),
+            );
+        }
+
+        // 整屏合成图按选区裁切：容器定位到选区，图片反向偏移。
         Some(
-            img(image.clone())
+            div()
                 .absolute()
                 .left(px(rect.x))
                 .top(px(rect.y))
                 .w(px(rect.w.max(0.0)))
                 .h(px(rect.h.max(0.0)))
-                .object_fit(ObjectFit::Fill)
+                .overflow_hidden()
+                .child(
+                    img(image.clone())
+                        .absolute()
+                        .left(px(-rect.x))
+                        .top(px(-rect.y))
+                        .w(px(self.win_w))
+                        .h(px(self.win_h))
+                        .object_fit(ObjectFit::Fill),
+                )
                 .into_any_element(),
         )
     }
@@ -1110,9 +1269,9 @@ impl Overlay {
         let at = self.editor_origin(*pos);
         let lum = 0.299 * color.r() as f32 + 0.587 * color.g() as f32 + 0.114 * color.b() as f32;
         let fill = if lum > 150.0 {
-            gpui::rgba(0x0000_00C8)
+            gpui::rgba(0x11131AE6)
         } else {
-            gpui::rgba(0xFFFF_FFEB)
+            gpui::rgba(0xF8F9FDEE)
         };
         let font = (size / self.scale).max(8.0);
         let p = theme::palette();
@@ -1157,10 +1316,11 @@ impl Overlay {
                 .cursor(CursorStyle::IBeam)
                 .px(px(4.0))
                 .py(px(2.0))
-                .rounded(px(3.0))
+                .rounded(px(9.0))
                 .bg(fill)
                 .border_1()
-                .border_color(gui_theme::color(p.accent))
+                .border_color(gui_theme::accent_glass(0.7))
+                .shadow(gui_theme::shadow_md())
                 .text_size(px(font))
                 .line_height(px(font * 1.25))
                 .text_color(gui_theme::color(*color))
@@ -1230,13 +1390,15 @@ impl Overlay {
             .absolute()
             .left(px(sel.x))
             .top(px(y))
-            .px(px(5.0))
-            .py(px(2.0))
-            .rounded(px(4.0))
-            .bg(gui_theme::color(p.card))
+            .px(px(8.0))
+            .py(px(3.0))
+            .rounded(px(8.0))
+            .bg(gui_theme::overlay_tint())
             .border_1()
-            .border_color(gui_theme::color(p.line))
-            .text_size(px(12.5))
+            .border_color(gui_theme::border())
+            .shadow(gui_theme::shadow_sm())
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
             .text_color(gui_theme::color(p.text))
             .child(text)
             .into_any_element()
@@ -1262,13 +1424,14 @@ impl Overlay {
                 out.push(
                     div()
                         .absolute()
-                        .left(px(hx - 3.5))
-                        .top(px(hy - 3.5))
-                        .size(px(7.0))
-                        .rounded(px(1.0))
+                        .left(px(hx - 4.0))
+                        .top(px(hy - 4.0))
+                        .size(px(8.0))
+                        .rounded_full()
                         .bg(gpui::white())
                         .border_1()
                         .border_color(blue)
+                        .shadow(gui_theme::shadow_sm())
                         .into_any_element(),
                 );
             }
@@ -1305,12 +1468,15 @@ impl Overlay {
                 .justify_center()
                 .child(
                     div()
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded(px(5.0))
-                        .bg(gpui::rgba(0x0000_00B0))
+                        .px(px(14.0))
+                        .py(px(6.0))
+                        .rounded_full()
+                        .bg(gui_theme::surface_strong())
+                        .border_1()
+                        .border_color(gui_theme::border())
+                        .shadow(gui_theme::shadow_md())
                         .text_size(px(12.0))
-                        .text_color(gpui::white())
+                        .text_color(gui_theme::color(theme::palette().text))
                         .child(tr(strings::DRAG_A_REGION_CLICK_A_WINDOW_RIGHT_CLICK_OR_ESC)),
                 )
                 .into_any_element(),
@@ -1343,26 +1509,73 @@ impl Overlay {
             .min((self.win_w - toolbar_w - 8.0).max(8.0));
 
         let toolbar = self.toolbar(cx);
+        let backdrop = self.backdrop.clone();
+        let sheen_top = if gui_theme::dark() {
+            gui_theme::white_alpha(18)
+        } else {
+            gui_theme::white_alpha(96)
+        };
         Some(
             div()
                 .absolute()
                 .left(px(x))
                 .top(px(y))
                 .w(px(toolbar_w))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(GAP))
-                .px(px(PAD_X))
-                .py(px(6.0))
-                .rounded(px(9.0))
-                .bg(gui_theme::color(theme::palette().card))
-                .border_1()
-                .border_color(gui_theme::color(theme::palette().line))
-                .shadow_lg()
+                .h(px(TOOLBAR_H))
+                .rounded(px(17.0))
+                .shadow(gui_theme::shadow_lg())
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(toolbar)
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(17.0))
+                        .overflow_hidden()
+                        .child(
+                            img(backdrop)
+                                .absolute()
+                                .left(px(-x))
+                                .top(px(-y))
+                                .w(px(self.win_w))
+                                .h(px(self.win_h))
+                                .object_fit(ObjectFit::Fill),
+                        )
+                        .child(div().absolute().inset_0().bg(gui_theme::overlay_tint()))
+                        .child(div().absolute().inset_0().bg(linear_gradient(
+                            180.0,
+                            linear_color_stop(sheen_top, 0.0_f32),
+                            linear_color_stop(gui_theme::white_alpha(0), 1.0_f32),
+                        ))),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(GAP))
+                        .px(px(PAD_X))
+                        .child(toolbar),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(17.0))
+                        .border_1()
+                        .border_color(gui_theme::border()),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(1.0))
+                        .bg(gui_theme::border_bright()),
+                )
                 .into_any_element(),
         )
     }
@@ -1435,13 +1648,16 @@ impl Overlay {
             .id(gpui::SharedString::from(format!("gpui-tool-{:?}", tool)))
             .w(px(TOOL_W))
             .h(px(28.0))
-            .rounded(px(6.0))
+            .rounded(px(9.0))
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .when(active, |d| d.bg(gui_theme::color(p.accent)))
-            .hover(move |s| s.bg(gui_theme::color(p.widget_hover)))
+            .when(active, |d| {
+                d.bg(gui_theme::color(p.accent))
+                    .shadow(gui_theme::shadow_sm())
+            })
+            .hover(move |s| s.bg(gui_theme::surface_hover()))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
@@ -1468,21 +1684,21 @@ impl Overlay {
             .id(gpui::SharedString::from(format!("gpui-width-{width}")))
             .w(px(WIDTH_W))
             .h(px(28.0))
-            .rounded(px(6.0))
+            .rounded(px(9.0))
             .flex()
             .items_center()
             .justify_center()
             .text_size(px(12.0))
             .cursor_pointer()
             .when(active, |d| {
-                d.bg(gui_theme::color(p.accent_soft))
+                d.bg(gui_theme::accent_glass(0.16))
                     .border_1()
-                    .border_color(gui_theme::color(p.accent))
+                    .border_color(gui_theme::accent_glass(0.55))
                     .text_color(gui_theme::color(p.accent))
             })
             .when(!active, |d| {
                 d.text_color(gui_theme::color(p.text_weak))
-                    .hover(move |s| s.bg(gui_theme::color(p.widget_hover)))
+                    .hover(move |s| s.bg(gui_theme::surface_hover()))
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -1510,12 +1726,14 @@ impl Overlay {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(7.0))
+            .rounded(px(8.0))
             .cursor_pointer()
             .when(selected, |d| {
-                d.border_2().border_color(gui_theme::color(p.accent))
+                d.bg(gui_theme::surface_hover())
+                    .border_2()
+                    .border_color(gui_theme::color(p.accent))
             })
-            .hover(move |s| s.bg(gui_theme::color(p.widget_hover)))
+            .hover(move |s| s.bg(gui_theme::surface_hover()))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
@@ -1863,7 +2081,7 @@ impl EntityInputHandler for Overlay {
         let chars: Vec<char> = text.chars().collect();
         let at = self.editor_origin(*pos);
         let dx = f32::from(position.x) - at.0 - 4.0;
-        Some(char_to_utf16(&text, char_at_x(&chars, dx, font)))
+        Some(char_to_utf16(text, char_at_x(&chars, dx, font)))
     }
 }
 
@@ -1949,14 +2167,13 @@ impl Render for Overlay {
 }
 
 fn toolbar_divider() -> AnyElement {
-    let p = theme::palette();
     div()
         .w(px(DIVIDER_W))
         .h(px(22.0))
         .flex()
         .items_center()
         .justify_center()
-        .child(div().w(px(1.0)).h_full().bg(gui_theme::color(p.line)))
+        .child(div().w(px(1.0)).h(px(22.0)).bg(gui_theme::border()))
         .into_any_element()
 }
 
@@ -1966,23 +2183,26 @@ fn action_button(
     on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let p = theme::palette();
-    let hover = gui_theme::color(p.widget_hover);
+    let hover = gui_theme::surface_hover();
     div()
         .w(px(ACTION_W))
         .h(px(28.0))
-        .rounded(px(6.0))
+        .rounded(px(9.0))
         .flex()
         .items_center()
         .justify_center()
         .text_size(px(12.0))
         .cursor_pointer()
         .when(primary, |d| {
-            d.bg(gui_theme::color(p.accent)).text_color(gpui::white())
+            d.bg(gui_theme::color(p.accent))
+                .text_color(gpui::white())
+                .shadow(gui_theme::shadow_sm())
+                .hover(|s| s.opacity(0.92))
         })
         .when(!primary, |d| {
-            d.bg(gui_theme::color(p.widget))
+            d.bg(gui_theme::surface_soft())
                 .border_1()
-                .border_color(gui_theme::color(p.line))
+                .border_color(gui_theme::border())
                 .hover(move |s| s.bg(hover))
         })
         .on_mouse_down(MouseButton::Left, on_click)

@@ -4,8 +4,8 @@ pub(crate) mod panel;
 pub(crate) mod theme;
 
 use gpui::{
-    App, AppContext as _, Application, Bounds, Focusable, TitlebarOptions, WindowBounds,
-    WindowOptions, px, size,
+    App, AppContext as _, Application, Bounds, Focusable, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size,
 };
 
 use crate::app::Start;
@@ -17,14 +17,17 @@ pub fn run(start: Start) {
     crate::platform::util::log(&format!("starting gpui ui, start={start:?}"));
 
     Application::new().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(470.0), px(460.0)), cx);
+        let bounds = Bounds::centered(None, size(px(480.0), px(540.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(400.0), px(300.0))),
             titlebar: Some(TitlebarOptions {
                 title: Some(crate::app::panel_title().into()),
+                // 隐藏系统标题栏，改用自绘的交通灯标题栏；DWM 亚克力为整窗提供模糊。
+                appears_transparent: true,
                 ..Default::default()
             }),
+            window_background: WindowBackgroundAppearance::Blurred,
             app_id: Some("rustshot".to_owned()),
             ..Default::default()
         };
@@ -58,6 +61,9 @@ pub fn run(start: Start) {
             cx.quit();
             return;
         };
+        if let Some(hwnd) = crate::platform::win::find_by_title(crate::app::panel_title()) {
+            crate::platform::win::configure_window_frame(hwnd, crate::theme::is_dark());
+        }
         cx.activate(true);
 
         match start {

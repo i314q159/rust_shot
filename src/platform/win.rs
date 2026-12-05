@@ -66,6 +66,39 @@ pub fn disable_transitions_hwnd(hwnd: HWND) {
     }
 }
 
+/// 配置窗口外框，使其符合 Apple 风格的圆角悬浮面板：
+/// Windows 11 圆角、跟随主题的深色边框，并尽量启用系统模糊背景。
+#[cfg(feature = "gpui-ui")]
+pub fn configure_window_frame(hwnd: HWND, dark: bool) {
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DWMWCP_ROUND,
+    };
+    // DWMSBT_TRANSIENTWINDOW = 3 (Acrylic)；Win10 / 旧版本会直接失败，忽略即可。
+    const DWMSBT_TRANSIENTWINDOW: i32 = 3;
+    let dark_mode = i32::from(dark);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &DWMWCP_ROUND as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark_mode as *const i32 as *const std::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &DWMSBT_TRANSIENTWINDOW as *const i32 as *const std::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
 pub fn cloak_hwnd(hwnd: HWND, on: bool) {
     let value = i32::from(on);
     unsafe {

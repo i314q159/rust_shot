@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, Div, FocusHandle, Focusable, FontWeight,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
-    Window, anchored, deferred, div, point, px,
+    AnyElement, AnyWindowHandle, App, Context, Div, FocusHandle, Focusable, FontWeight, Hsla,
+    MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, Render, Rgba, ScrollHandle, SharedString,
+    Stateful, StyledImage, Window, WindowControlArea, anchored, deferred, div, img,
+    linear_color_stop, linear_gradient, point, px,
 };
 
 use crate::app::worker::{Worker, WorkerEvent};
@@ -286,6 +287,11 @@ impl Panel {
             External::ThemeChanged => {
                 let dark = theme::resolve(self.theme_pref);
                 theme::set_dark(dark);
+                if let Some(hwnd) =
+                    crate::platform::win::find_by_title(crate::app::panel_title())
+                {
+                    crate::platform::win::configure_window_frame(hwnd, dark);
+                }
                 cx.notify();
             }
             External::Quit => cx.quit(),
@@ -357,6 +363,9 @@ impl Panel {
         self.theme_pref = pref;
         let dark = theme::resolve(pref);
         theme::set_dark(dark);
+        if let Some(hwnd) = crate::platform::win::find_by_title(crate::app::panel_title()) {
+            crate::platform::win::configure_window_frame(hwnd, dark);
+        }
         self.persist();
         self.status = tr1(strings::THEME, pref.label());
         cx.notify();
@@ -714,21 +723,103 @@ impl Panel {
         }
     }
 
-    fn menu_bar(&self, cx: &mut Context<Self>) -> Div {
+    /// 顶部玻璃高光，让半透明表面有一点「液态玻璃」的折射感。
+    fn sheen(&self) -> AnyElement {
+        let tint = if gui_theme::dark() {
+            gui_theme::white_alpha(10)
+        } else {
+            gui_theme::white_alpha(72)
+        };
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(120.0))
+            .bg(linear_gradient(
+                172.0,
+                linear_color_stop(tint, 0.0_f32),
+                linear_color_stop(gui_theme::white_alpha(0), 1.0_f32),
+            ))
+            .into_any_element()
+    }
+
+    /// 自绘标题栏：左侧 macOS 风格交通灯，中间应用图标与标题，可拖动。
+    fn title_bar(&self) -> Div {
         let p = theme::palette();
         div()
             .flex()
             .flex_row()
             .items_center()
-            .h(px(30.0))
+            .h(px(46.0))
             .flex_shrink_0()
-            .px(px(10.0))
-            .gap(px(2.0))
-            .bg(gui_theme::color(p.bar))
-            .child(self.menu_button(tr(strings::CAPTURE), Menu::Capture, cx))
-            .child(self.menu_button(tr(strings::THEME_2), Menu::Theme, cx))
-            .child(self.menu_button(tr(strings::LANGUAGE_2), Menu::Language, cx))
-            .child(self.menu_button(tr(strings::HELP), Menu::Help, cx))
+            .px(px(16.0))
+            .child(
+                div()
+                    .w(px(64.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(traffic_light(
+                        gpui::rgba(0xFF5F_57FF),
+                        WindowControlArea::Close,
+                    ))
+                    .child(traffic_light(
+                        gpui::rgba(0xFEBC_2EFF),
+                        WindowControlArea::Min,
+                    ))
+                    .child(traffic_light(
+                        gpui::rgba(0x28C8_40FF),
+                        WindowControlArea::Max,
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(7.0))
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(app_glyph())
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(gui_theme::color(p.text))
+                            .child("RustShot"),
+                    ),
+            )
+            .child(div().w(px(64.0)))
+    }
+
+    fn menu_bar(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .h(px(40.0))
+            .flex_shrink_0()
+            .px(px(16.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(1.0))
+                    .p(px(3.0))
+                    .rounded(px(12.0))
+                    .bg(gui_theme::surface_soft())
+                    .border_1()
+                    .border_color(gui_theme::border())
+                    .child(self.menu_button(tr(strings::CAPTURE), Menu::Capture, cx))
+                    .child(self.menu_button(tr(strings::THEME_2), Menu::Theme, cx))
+                    .child(self.menu_button(tr(strings::LANGUAGE_2), Menu::Language, cx))
+                    .child(self.menu_button(tr(strings::HELP), Menu::Help, cx)),
+            )
             .child(div().flex_1())
             .child(self.version_badge(cx))
     }
@@ -740,17 +831,22 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let p = theme::palette();
-        let hover = gui_theme::color(p.widget_hover);
+        let hover = gui_theme::surface_hover();
         div()
             .id(SharedString::from(format!("menu-{label}")))
-            .h(px(24.0))
-            .px(px(8.0))
-            .rounded(px(4.0))
+            .h(px(25.0))
+            .px(px(11.0))
+            .rounded(px(9.0))
             .flex()
             .items_center()
             .cursor_pointer()
-            .when(self.menu == Some(menu), |d| d.bg(hover))
-            .hover(move |s| s.bg(hover))
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(gui_theme::color(p.text_weak))
+            .when(self.menu == Some(menu), |d| {
+                d.bg(hover).text_color(gui_theme::color(p.text))
+            })
+            .hover(move |s| s.bg(hover).text_color(gui_theme::color(p.text)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
@@ -777,6 +873,10 @@ impl Panel {
                     .flex_row()
                     .items_center()
                     .gap(px(10.0))
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded_full()
+                    .bg(gui_theme::surface_soft())
                     .cursor_pointer()
                     .hover(move |s| s.text_color(gui_theme::color(p.accent)))
                     .on_mouse_down(
@@ -801,11 +901,19 @@ impl Panel {
                     .into_any_element()
             }
             UpdateStatus::Checking => div()
+                .px(px(8.0))
+                .py(px(2.0))
+                .rounded_full()
+                .bg(gui_theme::surface_soft())
                 .text_size(px(10.5))
                 .text_color(gui_theme::color(p.text_faint))
                 .child(format!("{} · {version}", tr(strings::CHECKING)))
                 .into_any_element(),
             _ => div()
+                .px(px(8.0))
+                .py(px(2.0))
+                .rounded_full()
+                .bg(gui_theme::surface_soft())
                 .text_size(px(10.5))
                 .text_color(gui_theme::color(p.text_faint))
                 .child(version)
@@ -814,17 +922,16 @@ impl Panel {
     }
 
     fn menu_dropdown(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = theme::palette();
         let mut col = div()
             .flex()
             .flex_col()
-            .min_w(px(196.0))
-            .p(px(4.0))
-            .rounded(px(6.0))
-            .bg(gui_theme::color(p.card))
+            .min_w(px(208.0))
+            .p(px(6.0))
+            .rounded(px(13.0))
+            .bg(gui_theme::surface_strong())
             .border_1()
-            .border_color(gui_theme::color(p.line))
-            .shadow_lg()
+            .border_color(gui_theme::border())
+            .shadow(gui_theme::shadow_lg())
             .occlude();
 
         let menu = self
@@ -936,7 +1043,7 @@ impl Panel {
 
         deferred(
             anchored()
-                .position(point(self.menu_at.x, px(28.0)))
+                .position(point(self.menu_at.x, self.menu_at.y + px(22.0)))
                 .snap_to_window()
                 .child(col),
         )
@@ -953,17 +1060,17 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = theme::palette();
-        let hover = gui_theme::color(p.widget_hover);
-        let selected_bg = gui_theme::color(p.accent_soft);
+        let hover = gui_theme::surface_hover();
+        let selected_bg = gui_theme::accent_glass(0.16);
         let text = if selected {
             gui_theme::color(p.accent)
         } else {
             gui_theme::color(p.text)
         };
         div()
-            .h(px(26.0))
-            .px(px(8.0))
-            .rounded(px(4.0))
+            .h(px(29.0))
+            .px(px(10.0))
+            .rounded(px(8.0))
             .flex()
             .flex_row()
             .items_center()
@@ -1002,22 +1109,36 @@ impl Panel {
             None => tr(strings::CONFIG_LIVES_IN_CONFIG_TOML_NEXT_TO_THE_EXE).to_owned(),
         };
 
+        let card = div()
+            .relative()
+            .flex()
+            .flex_shrink_0()
+            .flex_col()
+            .rounded(px(16.0))
+            .bg(gui_theme::surface())
+            .border_1()
+            .border_color(gui_theme::border())
+            .shadow(gui_theme::shadow_sm())
+            .overflow_hidden();
+
         div()
             .id("panel-body")
             .flex_1()
             .min_h(px(0.0))
             .overflow_y_scroll()
             .px(px(18.0))
-            .pt(px(16.0))
-            .pb(px(8.0))
+            .pt(px(14.0))
+            .pb(px(10.0))
             .flex()
             .flex_col()
+            .gap(px(12.0))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_baseline()
                     .gap(px(10.0))
+                    .pt(px(2.0))
                     .child(
                         div()
                             .text_size(px(24.0))
@@ -1031,79 +1152,113 @@ impl Panel {
                             .child(tr(strings::SCREENSHOT_ANNOTATE)),
                     ),
             )
-            .child(div().h(px(10.0)))
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .gap(px(16.0))
+                    .gap(px(10.0))
                     .child(self.big_button(
                         tr(strings::REGION_CAPTURE),
                         "F1",
+                        CaptureIcon::Region,
                         Action::CaptureRegion,
+                        true,
                         cx,
                     ))
                     .child(self.big_button(
                         tr(strings::FULL_SCREEN),
                         "F2",
+                        CaptureIcon::Full,
                         Action::CaptureFull,
+                        false,
                         cx,
                     )),
             )
-            .child(div().h(px(12.0)))
-            .child(div().h(px(1.0)).w_full().bg(gui_theme::color(p.line)))
-            .child(div().h(px(8.0)))
             .child(
-                div()
-                    .id("save-folder-label")
-                    .text_size(px(12.5))
-                    .text_color(gui_theme::color(p.text_weak))
-                    .child(tr(strings::SAVE_FOLDER_2))
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| HintText {
-                            text: config_hint.clone().into(),
-                        })
-                        .into()
-                    }),
-            )
-            .child(div().h(px(4.0)))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .h(px(22.0))
+                card.child(card_highlight())
                     .child(
                         div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .truncate()
-                            .font_family(gui_theme::MONO)
-                            .text_size(px(12.0))
-                            .child(path),
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .p(px(14.0))
+                            .child(
+                                div()
+                                    .id("save-folder-label")
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(gui_theme::color(p.text_weak))
+                                    .child(tr(strings::SAVE_FOLDER_2))
+                                    .tooltip(move |_, cx| {
+                                        cx.new(|_| HintText {
+                                            text: config_hint.clone().into(),
+                                        })
+                                        .into()
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .h(px(24.0))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .truncate()
+                                            .font_family(gui_theme::MONO)
+                                            .text_size(px(11.5))
+                                            .text_color(gui_theme::color(p.text))
+                                            .child(path),
+                                    )
+                                    .child(self.small_button(
+                                        tr(strings::CHANGE),
+                                        SmallAction::Pick,
+                                        cx,
+                                    ))
+                                    .child(self.small_button(
+                                        tr(strings::OPEN),
+                                        SmallAction::Open,
+                                        cx,
+                                    ))
+                                    .child(self.small_button(
+                                        tr(strings::RESET),
+                                        SmallAction::Reset,
+                                        cx,
+                                    )),
+                            ),
                     )
-                    .child(self.small_button(tr(strings::CHANGE), SmallAction::Pick, cx))
-                    .child(self.small_button(tr(strings::OPEN), SmallAction::Open, cx))
-                    .child(self.small_button(tr(strings::RESET), SmallAction::Reset, cx)),
+                    .child(
+                        div()
+                            .h(px(1.0))
+                            .mx(px(14.0))
+                            .bg(gui_theme::border()),
+                    )
+                    .child(
+                        div()
+                            .p(px(14.0))
+                            .pt(px(12.0))
+                            .pb(px(12.0))
+                            .child(self.toggle(
+                                tr(strings::ALSO_SAVE_A_PNG_WHEN_COPYING),
+                                self.auto_save,
+                                cx,
+                            )),
+                    ),
             )
-            .child(div().h(px(6.0)))
-            .child(self.checkbox(
-                tr(strings::ALSO_SAVE_A_PNG_WHEN_COPYING),
-                self.auto_save,
-                cx,
-            ))
-            .child(div().h(px(8.0)))
             .child(
                 div()
                     .flex()
+                    .flex_shrink_0()
                     .flex_col()
-                    .gap(px(2.0))
-                    .p(px(10.0))
-                    .rounded(px(8.0))
-                    .bg(gui_theme::color(p.hint))
+                    .gap(px(4.0))
+                    .p(px(14.0))
+                    .rounded(px(16.0))
+                    .bg(gui_theme::surface_soft())
                     .border_1()
-                    .border_color(gui_theme::color(p.line))
+                    .border_color(gui_theme::border())
                     .children(strings::TIPS.iter().map(|line| {
                         div()
                             .text_size(px(11.5))
@@ -1113,7 +1268,7 @@ impl Panel {
             )
             .children((!self.status.is_empty()).then(|| {
                 div()
-                    .pt(px(8.0))
+                    .pt(px(2.0))
                     .text_size(px(12.0))
                     .text_color(gui_theme::color(p.ok))
                     .child(self.status.clone())
@@ -1124,38 +1279,98 @@ impl Panel {
         &self,
         title: &'static str,
         hint: &'static str,
+        icon: CaptureIcon,
         action: Action,
+        primary: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = theme::palette();
-        let hover = gui_theme::color(p.widget_hover);
+        let accent = gui_theme::accent();
+        let icon_color = if primary {
+            gpui::white()
+        } else {
+            gui_theme::color(p.text_weak).into()
+        };
         div()
+            .id(SharedString::from(format!("capture-{title}")))
             .flex_1()
-            .h(px(58.0))
-            .rounded(px(9.0))
-            .bg(gui_theme::color(p.widget))
+            .h(px(70.0))
+            .rounded(px(16.0))
+            .when(primary, |d| {
+                d.bg(linear_gradient(
+                    160.0,
+                    linear_color_stop(accent.opacity(0.98), 0.0_f32),
+                    linear_color_stop(accent.opacity(0.76), 1.0_f32),
+                ))
+            })
+            .when(!primary, |d| d.bg(gui_theme::surface()))
             .border_1()
-            .border_color(gui_theme::color(p.line))
+            .border_color(if primary {
+                Hsla::from(gui_theme::white_alpha(64))
+            } else {
+                gui_theme::border()
+            })
+            .shadow(if primary {
+                gui_theme::shadow_md()
+            } else {
+                gui_theme::shadow_sm()
+            })
             .flex()
-            .flex_col()
+            .flex_row()
             .items_center()
-            .justify_center()
-            .gap(px(1.0))
+            .gap(px(11.0))
+            .px(px(13.0))
             .cursor_pointer()
-            .hover(move |s| s.bg(hover))
+            .when(!primary, |d| {
+                d.hover(|s| {
+                    s.bg(gui_theme::surface_hover())
+                        .border_color(gui_theme::border_bright())
+                })
+            })
+            .when(primary, |d| {
+                d.hover(|s| s.shadow(gui_theme::shadow_lg()))
+            })
+            .active(|s| s.opacity(0.9))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     this.activate(action, window, cx);
                 }),
             )
-            .child(div().text_size(px(13.5)).child(title))
             .child(
                 div()
-                    .text_size(px(11.5))
-                    .text_color(gui_theme::color(p.text_weak))
-                    .child(hint),
+                    .size(px(34.0))
+                    .rounded(px(11.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(if primary {
+                        Hsla::from(gui_theme::white_alpha(44))
+                    } else {
+                        gui_theme::surface_soft()
+                    })
+                    .border_1()
+                    .border_color(if primary {
+                        Hsla::from(gui_theme::white_alpha(92))
+                    } else {
+                        gui_theme::border()
+                    })
+                    .child(capture_icon(icon, icon_color)),
             )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if primary {
+                        gpui::white()
+                    } else {
+                        gui_theme::color(p.text).into()
+                    })
+                    .child(title),
+            )
+            .child(keycap(hint, primary))
             .into_any_element()
     }
 
@@ -1165,20 +1380,22 @@ impl Panel {
         action: SmallAction,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = theme::palette();
-        let hover = gui_theme::color(p.widget_hover);
         div()
-            .h(px(20.0))
-            .px(px(8.0))
-            .rounded(px(4.0))
+            .h(px(22.0))
+            .px(px(9.0))
+            .rounded(px(9.0))
             .flex()
             .items_center()
-            .bg(gui_theme::color(p.widget))
+            .bg(gui_theme::surface_soft())
             .border_1()
-            .border_color(gui_theme::color(p.line))
-            .text_size(px(12.0))
+            .border_color(gui_theme::border())
+            .text_size(px(11.5))
+            .text_color(gui_theme::color(theme::palette().text_weak))
             .cursor_pointer()
-            .hover(move |s| s.bg(hover))
+            .hover(|s| {
+                s.bg(gui_theme::surface_hover())
+                    .border_color(gui_theme::border_bright())
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _window, cx| match action {
@@ -1202,16 +1419,15 @@ impl Panel {
             .into_any_element()
     }
 
-    fn checkbox(&self, label: &'static str, checked: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn toggle(&self, label: &'static str, checked: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = theme::palette();
-        let accent = gui_theme::color(p.accent);
-        let line = gui_theme::color(p.line);
+        let accent = gui_theme::accent();
         div()
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(6.0))
-            .h(px(22.0))
+            .gap(px(9.0))
+            .h(px(24.0))
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
@@ -1223,53 +1439,75 @@ impl Panel {
             )
             .child(
                 div()
-                    .size(px(16.0))
-                    .rounded(px(3.0))
-                    .border_1()
-                    .border_color(if checked { accent } else { line })
+                    .w(px(40.0))
+                    .h(px(23.0))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .px(px(2.0))
+                    .when(checked, |d| d.justify_end())
                     .bg(if checked {
                         accent
                     } else {
-                        gui_theme::white_alpha(0)
+                        gui_theme::surface_hover()
                     })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(11.0))
-                    .text_color(gpui::white())
-                    .children(checked.then_some("✓")),
+                    .border_1()
+                    .border_color(if checked {
+                        Hsla::from(gui_theme::white_alpha(70))
+                    } else {
+                        gui_theme::border()
+                    })
+                    .child(
+                        div()
+                            .size(px(19.0))
+                            .rounded_full()
+                            .bg(gpui::white())
+                            .shadow(gui_theme::shadow_sm()),
+                    ),
             )
-            .child(div().text_size(px(12.5)).child(label))
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(gui_theme::color(p.text))
+                    .child(label),
+            )
             .into_any_element()
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> Div {
         let p = theme::palette();
-        let hover = gui_theme::color(p.widget_hover);
         let button = |label: &'static str| {
             div()
-                .h(px(24.0))
-                .px(px(10.0))
-                .rounded(px(5.0))
+                .h(px(25.0))
+                .px(px(11.0))
+                .rounded(px(10.0))
                 .flex()
                 .items_center()
-                .bg(gui_theme::color(p.widget))
+                .bg(gui_theme::surface_soft())
                 .border_1()
-                .border_color(gui_theme::color(p.line))
-                .text_size(px(12.5))
+                .border_color(gui_theme::border())
+                .text_size(px(12.0))
+                .text_color(gui_theme::color(p.text_weak))
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover))
+                .hover(|s| {
+                    s.bg(gui_theme::surface_hover())
+                        .border_color(gui_theme::border_bright())
+                        .text_color(gui_theme::color(p.text))
+                })
                 .child(label)
         };
 
         div()
-            .h(px(42.0))
+            .h(px(44.0))
             .flex_shrink_0()
-            .px(px(18.0))
+            .px(px(16.0))
             .flex()
             .flex_row()
             .items_center()
             .gap(px(8.0))
+            .border_t_1()
+            .border_color(gui_theme::border())
+            .bg(gui_theme::surface_soft())
             .children(self.tray.is_none().then(|| {
                 div()
                     .text_size(px(11.0))
@@ -1303,6 +1541,75 @@ enum SmallAction {
     Reset,
 }
 
+#[derive(Clone, Copy)]
+enum CaptureIcon {
+    Region,
+    Full,
+}
+
+fn keycap(label: &'static str, primary: bool) -> Div {
+    div()
+        .h(px(21.0))
+        .min_w(px(28.0))
+        .px(px(7.0))
+        .rounded(px(7.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(if primary {
+            Hsla::from(gui_theme::white_alpha(44))
+        } else {
+            gui_theme::surface_soft()
+        })
+        .border_1()
+        .border_color(if primary {
+            Hsla::from(gui_theme::white_alpha(88))
+        } else {
+            gui_theme::border()
+        })
+        .text_size(px(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(if primary {
+            gpui::white()
+        } else {
+            gui_theme::color(theme::palette().text_faint).into()
+        })
+        .child(label)
+}
+
+fn capture_icon(icon: CaptureIcon, color: Hsla) -> Div {
+    match icon {
+        CaptureIcon::Region => div()
+            .size(px(15.0))
+            .rounded(px(4.0))
+            .border_2()
+            .border_color(color)
+            .p(px(2.0))
+            .child(div().size(px(5.0)).rounded(px(1.0)).bg(color)),
+        CaptureIcon::Full => div()
+            .relative()
+            .size(px(16.0))
+            .child(capture_corner(color, true, true))
+            .child(capture_corner(color, true, false))
+            .child(capture_corner(color, false, true))
+            .child(capture_corner(color, false, false)),
+    }
+}
+
+fn capture_corner(color: Hsla, top: bool, left: bool) -> Div {
+    let corner = div().absolute().size(px(6.0)).border_color(color);
+    let corner = if top {
+        corner.top_0().border_t_2()
+    } else {
+        corner.bottom_0().border_b_2()
+    };
+    if left {
+        corner.left_0().border_l_2()
+    } else {
+        corner.right_0().border_r_2()
+    }
+}
+
 impl Focusable for Panel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -1317,14 +1624,26 @@ impl Render for Panel {
 
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
-            .bg(gui_theme::color(p.bg))
+            .bg(gui_theme::window_bg())
             .text_color(gui_theme::color(p.text))
             .text_size(px(12.5))
             .font_family(gui_theme::FONT)
+            .child(
+                img(gui_theme::wallpaper())
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h_full()
+                    .object_fit(ObjectFit::Fill),
+            )
+            .child(self.sheen())
+            .child(self.title_bar())
             .child(self.menu_bar(cx))
             .children((self.menu.is_some()).then(|| self.menu_dropdown(cx)))
             .child(self.body(cx))
@@ -1333,13 +1652,58 @@ impl Render for Panel {
     }
 }
 
+/// 玻璃卡片顶部的 1px 高光，模拟光线在边缘的折射。
+fn card_highlight() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left(px(14.0))
+        .right(px(14.0))
+        .h(px(1.0))
+        .bg(gui_theme::border_bright())
+        .opacity(0.7)
+}
+
 fn menu_separator() -> Div {
-    let p = theme::palette();
     div()
         .h(px(1.0))
         .w_full()
-        .my(px(4.0))
-        .bg(gui_theme::color(p.line))
+        .my(px(5.0))
+        .bg(gui_theme::border())
+}
+
+fn traffic_light(color: Rgba, area: WindowControlArea) -> Div {
+    div()
+        .size(px(12.0))
+        .rounded_full()
+        .bg(color)
+        .border_1()
+        .border_color(gui_theme::black_alpha(24))
+        .cursor_pointer()
+        .window_control_area(area)
+        .hover(|s| s.opacity(0.82))
+}
+
+fn app_glyph() -> Div {
+    div()
+        .size(px(17.0))
+        .rounded(px(5.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(linear_gradient(
+            145.0,
+            linear_color_stop(gpui::rgba(0x6AA8_FFFF), 0.0_f32),
+            linear_color_stop(gpui::rgba(0x8B6B_FFFF), 1.0_f32),
+        ))
+        .shadow(gui_theme::shadow_sm())
+        .child(
+            div()
+                .size(px(7.0))
+                .rounded_full()
+                .border_1()
+                .border_color(gui_theme::white_alpha(235)),
+        )
 }
 
 struct HintText {
@@ -1349,10 +1713,13 @@ struct HintText {
 impl Render for HintText {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .px(px(8.0))
+            .px(px(9.0))
             .py(px(5.0))
-            .rounded(px(5.0))
+            .rounded(px(8.0))
             .bg(gpui::rgba(0x1F23_29F2))
+            .border_1()
+            .border_color(gui_theme::white_alpha(24))
+            .shadow(gui_theme::shadow_sm())
             .text_color(gpui::white())
             .text_size(px(11.5))
             .child(self.text.clone())
