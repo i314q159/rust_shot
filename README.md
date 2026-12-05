@@ -1,9 +1,5 @@
 # RustShot
 
-<p align="center">
-  <img src="assets/demo.gif" width="900" alt="RustShot demo: freeze the screen, select an area, add rectangles, arrows, and step numbers, then copy">
-</p>
-
 **RustShot is a lightweight screenshot and annotation tool for Windows.** Hit a hotkey to freeze the screen, pick the area you want, add boxes, arrows, text, or a mosaic, then copy or save it. It sits quietly in the system tray after launch, so it never interrupts your work—perfect for turning “what you see” into “what you mean.”
 
 ## Why RustShot
@@ -19,21 +15,13 @@
 
 Seven built-in tools: Select, Rectangle, Arrow, Pen, Text, Mosaic, and Auto Number, with three line widths, six colors, and step-by-step undo. Write text directly onto the image, and mosaics are baked into the exported content—so names, phone numbers, and other sensitive details stay hidden before you hit send.
 
-<p align="center">
-  <img src="assets/screenshot-overlay.png" width="720" alt="RustShot annotation overlay: selection, toolbar, and annotations">
-</p>
-
 ### Stays out of your way
 
 It lives in the tray after startup—no main window, no Alt+Tab entry, and no second instance when you reopen it. When you need to adjust settings, open the main panel from the tray menu.
 
-<p align="center">
-  <img src="assets/screenshot-panel.png" width="300" alt="RustShot main panel">
-</p>
-
 ### Handy settings
 
-Chinese / English interface, light / dark theme, and an option to follow your system appearance. Save location, whether saving also happens on copy, and other everyday options are all in the panel.
+Chinese / English interface, a Windows 11-style light / dark theme, and an option to follow your system appearance. Save location, whether saving also happens on copy, and other everyday options are all in the panel.
 
 ### Always up to date
 
