@@ -1,20 +1,11 @@
 use crate::config::i18n::strings;
 use crate::config::i18n::tr;
 
-const ICON_32: &[u8] = include_bytes!("../../assets/tray/rustshot-32.png");
-
 pub(crate) struct MenuHandles {
     pub(crate) region: muda::MenuItem,
     pub(crate) full: muda::MenuItem,
     pub(crate) panel: muda::MenuItem,
     pub(crate) quit: muda::MenuItem,
-}
-
-fn tray_icon() -> Option<tray_icon::Icon> {
-    let img = image::load_from_memory_with_format(ICON_32, image::ImageFormat::Png)
-        .ok()?
-        .to_rgba8();
-    tray_icon::Icon::from_rgba(img.as_raw().clone(), img.width(), img.height()).ok()
 }
 
 pub(crate) fn build_tray() -> (Option<tray_icon::TrayIcon>, Option<MenuHandles>) {
@@ -26,12 +17,15 @@ pub(crate) fn build_tray() -> (Option<tray_icon::TrayIcon>, Option<MenuHandles>)
     for item in [&region, &full, &panel, &quit] {
         let _ = menu.append(item);
     }
+    let icon = super::app_icon(32);
     let tray = tray_icon::TrayIconBuilder::new()
         .with_tooltip(tr(strings::RUSTSHOT))
-        .with_icon(match tray_icon() {
-            Some(icon) => icon,
-            None => return (None, None),
-        })
+        .with_icon(
+            match tray_icon::Icon::from_rgba(icon.rgba, icon.width, icon.height) {
+                Ok(i) => i,
+                Err(_) => return (None, None),
+            },
+        )
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .build()

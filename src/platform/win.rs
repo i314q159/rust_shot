@@ -1,14 +1,11 @@
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_CLOAK, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    DWMWA_CLOAK, DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GWL_EXSTYLE, GetWindowLongW, GetWindowPlacement, IsZoomed, PostMessageW, SC_MOVE,
-    SW_MAXIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetWindowLongW, SetWindowPos, ShowWindow, ShowWindowAsync, WINDOWPLACEMENT, WM_CLOSE,
-    WM_SYSCOMMAND, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    FindWindowW, GWL_EXSTYLE, GetWindowLongW, GetWindowPlacement, GetWindowRect, SW_SHOWNOACTIVATE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongW, SetWindowPos, ShowWindow,
+    WINDOWPLACEMENT, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::PCWSTR;
 
@@ -21,29 +18,49 @@ pub fn find_by_title(title: &str) -> Option<HWND> {
     if hwnd.is_invalid() { None } else { Some(hwnd) }
 }
 
-/// 配置窗口外框，使其符合 Apple 风格的圆角悬浮面板：
-/// Windows 11 圆角、跟随主题的深色边框，并尽量启用系统模糊背景。
-pub fn configure_window_frame(hwnd: HWND, dark: bool) {
-    // DWMSBT_MAINWINDOW = 2 (Mica)；Win10 / 旧版本会直接失败，忽略即可。
-    const DWMSBT_MAINWINDOW: i32 = 2;
-    let dark_mode = i32::from(dark);
+pub fn force_rect(hwnd: HWND, r: PhysRect) -> bool {
+    unsafe {
+        let mut actual = RECT::default();
+        if GetWindowRect(hwnd, &mut actual).is_ok() {
+            let aw = actual.right - actual.left;
+            let ah = actual.bottom - actual.top;
+            if aw == r.w && ah == r.h && actual.left == r.x && actual.top == r.y {
+                return true;
+            }
+        }
+        SetWindowPos(
+            hwnd,
+            None,
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .is_ok()
+    }
+}
+
+pub fn force_rect_by_title(title: &str, r: PhysRect) -> bool {
+    match find_by_title(title) {
+        Some(h) => force_rect(h, r),
+        None => false,
+    }
+}
+
+pub fn disable_transitions(title: &str) {
+    if let Some(hwnd) = find_by_title(title) {
+        disable_transitions_hwnd(hwnd);
+    }
+}
+
+pub fn disable_transitions_hwnd(hwnd: HWND) {
+    let value = 1i32;
     unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            &DWMWCP_ROUND as *const _ as *const std::ffi::c_void,
-            std::mem::size_of::<i32>() as u32,
-        );
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            &dark_mode as *const i32 as *const std::ffi::c_void,
-            std::mem::size_of::<i32>() as u32,
-        );
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            &DWMSBT_MAINWINDOW as *const i32 as *const std::ffi::c_void,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            &value as *const i32 as *const std::ffi::c_void,
             std::mem::size_of::<i32>() as u32,
         );
     }
@@ -58,43 +75,6 @@ pub fn cloak_hwnd(hwnd: HWND, on: bool) {
             &value as *const i32 as *const std::ffi::c_void,
             std::mem::size_of::<i32>() as u32,
         );
-    }
-}
-
-/// 让系统进入标题栏拖动流程。
-///
-/// GPUI 的根节点跟踪焦点，会拦截非客户区按钮的默认处理，因此自绘标题栏需要
-/// 显式把拖动交还给系统。这里用 `PostMessage(WM_SYSCOMMAND, SC_MOVE)`：
-/// 同步发送会在鼠标事件回调中重入窗口过程，触发 `RefCell already borrowed`；
-/// 而 `WM_NCLBUTTONDOWN` 会被 GPUI 自己拦截。
-pub fn begin_window_drag(hwnd: HWND) {
-    unsafe {
-        let _ = ReleaseCapture();
-        let _ = PostMessageW(
-            Some(hwnd),
-            WM_SYSCOMMAND,
-            WPARAM(SC_MOVE as usize),
-            LPARAM(0),
-        );
-    }
-}
-
-/// 在最大化与还原之间切换。
-pub fn toggle_maximize(hwnd: HWND) {
-    let command = if unsafe { IsZoomed(hwnd) }.as_bool() {
-        SW_RESTORE
-    } else {
-        SW_MAXIMIZE
-    };
-    unsafe {
-        let _ = ShowWindowAsync(hwnd, command);
-    }
-}
-
-/// 请求关闭窗口，走 `WM_CLOSE` / `on_window_should_close` 的正常流程（例如隐藏到托盘）。
-pub fn close_window(hwnd: HWND) {
-    unsafe {
-        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM::default(), LPARAM::default());
     }
 }
 
@@ -118,6 +98,13 @@ fn normal_rect(hwnd: HWND) -> Option<PhysRect> {
     }
 }
 
+/// 让面板从桌面“消失”，但保持在屏幕坐标内继续绘制。
+///
+/// 早先的做法是把窗口挪到 (-32000, -32000)：完全在屏幕外的窗口收不到
+/// WM_PAINT，eframe 会把逻辑帧降频到 250ms 一次。截图覆盖层完全依赖
+/// 主窗口的 logic 帧来创建/显示/收尾，于是按下 Enter 后要等半秒才响应。
+/// 改用 DWM cloak：窗口仍在原位、仍以正常帧率绘制，只是不参与合成，
+/// 用户看不见，也不会被 BitBlt 截进图里。
 pub fn park_offscreen(title: &str) -> Option<Parked> {
     let hwnd = find_by_title(title)?;
     let rect = normal_rect(hwnd)?;
@@ -162,5 +149,19 @@ pub fn unpark(title: &str, parked: Parked) -> bool {
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         )
         .is_ok()
+    }
+}
+
+pub fn hide_from_taskbar(title: &str) {
+    let Some(hwnd) = find_by_title(title) else {
+        return;
+    };
+    unsafe {
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        let tool = WS_EX_TOOLWINDOW.0 as i32;
+        let app = WS_EX_APPWINDOW.0 as i32;
+        if ex & tool == 0 || ex & app != 0 {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | tool) & !app);
+        }
     }
 }

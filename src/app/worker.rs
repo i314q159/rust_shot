@@ -39,6 +39,7 @@ impl Worker {
     }
 }
 
+/// 供平台层（隐藏窗口 / socket 线程 / 热键线程）投递事件。
 pub(crate) fn emit(ev: WorkerEvent) {
     if let Some(m) = EVENTS.get()
         && let Ok(tx) = m.lock()

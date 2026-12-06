@@ -1,5 +1,3 @@
-#![allow(dead_code)] // 保留完整文案目录，部分条目暂未被 GPUI 界面使用。
-
 mod capture;
 mod general;
 mod net;

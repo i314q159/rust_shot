@@ -67,9 +67,7 @@ pub fn run(parent_pid: u32, source: &Path, app: &Path) -> ! {
         "apply update finished ok={ok} installed={installed}"
     ));
 
-    let mut restart = std::process::Command::new(&exe);
-    restart.arg("--panel");
-    if let Err(e) = restart.spawn() {
+    if let Err(e) = std::process::Command::new(&exe).arg("--panel").spawn() {
         crate::platform::util::log(&format!("apply update: cannot restart the app: {e}"));
     }
     std::process::exit(if ok { 0 } else { 1 });

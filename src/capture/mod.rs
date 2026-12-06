@@ -1,48 +1,5 @@
+pub(crate) mod overlay;
 pub(crate) mod shapes;
-
-use crate::theme::Color32;
-
-pub const PALETTE: [Color32; 6] = [
-    Color32::from_rgb(232, 69, 60),
-    Color32::from_rgb(247, 201, 72),
-    Color32::from_rgb(47, 191, 113),
-    Color32::from_rgb(42, 127, 255),
-    Color32::from_rgb(250, 250, 250),
-    Color32::from_rgb(24, 24, 26),
-];
-
-pub const WIDTHS: [f32; 3] = [2.0, 4.0, 7.0];
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tool {
-    Select,
-    Rect,
-    Arrow,
-    Pen,
-    Text,
-    Mosaic,
-    Number,
-}
-
-impl Tool {
-    pub fn all() -> [Tool; 7] {
-        [
-            Tool::Select,
-            Tool::Rect,
-            Tool::Arrow,
-            Tool::Pen,
-            Tool::Text,
-            Tool::Mosaic,
-            Tool::Number,
-        ]
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Export {
-    Copy,
-    Save,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhysRect {
@@ -62,7 +19,10 @@ impl PhysRect {
 pub struct Frame {
     pub w: u32,
     pub h: u32,
+    /// RGBA8，按行优先排列。
     pub rgba: Vec<u8>,
+    /// 这张画面左上角在桌面坐标系中的位置。
+    pub origin: PhysRect,
 }
 
 impl Frame {
@@ -74,6 +34,10 @@ impl Frame {
         let y = y.clamp(0, self.h as i32 - 1);
         let i = ((y as u32 * self.w + x as u32) * 4) as usize;
         [self.rgba[i], self.rgba[i + 1], self.rgba[i + 2]]
+    }
+
+    pub fn to_color_image(&self) -> egui::ColorImage {
+        egui::ColorImage::from_rgba_premultiplied([self.w as usize, self.h as usize], &self.rgba)
     }
 }
 

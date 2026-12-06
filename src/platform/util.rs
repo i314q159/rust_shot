@@ -73,11 +73,13 @@ pub fn install_panic_logger() {
     }));
 }
 
+/// 用桌面默认程序打开 URL。
 pub fn open_url(url: &str) {
     let _ = std::process::Command::new("explorer").arg(url).spawn();
     log(&format!("opened {url}"));
 }
 
+/// 用桌面文件管理器打开目录。
 pub fn open_path(path: &Path) {
     let _ = std::process::Command::new("explorer").arg(path).spawn();
     log(&format!("opened {}", path.display()));

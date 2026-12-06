@@ -1,5 +1,5 @@
 pub type Px = (f32, f32);
-pub type Col = crate::theme::Color32;
+pub type Col = egui::Color32;
 
 #[derive(Clone, Debug)]
 pub enum Shape {
@@ -62,9 +62,9 @@ fn arrow_parts(a: Px, b: Px, w: f32) -> (Px, Px, [Px; 3]) {
 pub fn badge_text_color(c: Col) -> Col {
     let lum = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
     if lum > 150.0 {
-        Col::from_rgb(24, 24, 26)
+        egui::Color32::from_rgb(24, 24, 26)
     } else {
-        Col::WHITE
+        egui::Color32::WHITE
     }
 }
 
@@ -72,6 +72,8 @@ fn sk_color(c: Col) -> tiny_skia::Color {
     tiny_skia::Color::from_rgba8(c.r(), c.g(), c.b(), c.a())
 }
 
+pub use paint::paint;
 pub use render::render;
 
+mod paint;
 mod render;

@@ -3,9 +3,9 @@
 mod app;
 mod capture;
 mod config;
-mod gpui_ui;
 mod platform;
 mod theme;
+mod ui;
 mod update;
 
 use config::i18n::{strings, tr};
@@ -65,7 +65,6 @@ fn main() {
     }
 
     let already = app::worker::instance_exists();
-
     let (start, forward) = resolve_launch(requested, already);
     if let Some(cmd) = forward
         && app::worker::forward_to_running(cmd)
@@ -76,8 +75,26 @@ fn main() {
         return;
     };
 
-    gpui_ui::run(start);
-    platform::util::log("gpui app loop finished");
+    let icon = ui::app_icon(64);
+    let viewport = egui::ViewportBuilder::default()
+        .with_title(app::panel_title())
+        .with_inner_size([470.0, 460.0])
+        .with_min_inner_size([400.0, 300.0])
+        .with_icon(std::sync::Arc::new(icon))
+        .with_app_id("rustshot");
+
+    let options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    if let Err(e) = eframe::run_native(
+        "RustShot",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, start)))),
+    ) {
+        platform::util::log(&format!("eframe exited with error: {e}"));
+    }
+    platform::util::log("app loop finished");
 }
 
 fn resolve_launch(
@@ -86,8 +103,7 @@ fn resolve_launch(
 ) -> (Option<app::Start>, Option<usize>) {
     match (requested, already_running) {
         (None, true) | (Some(app::Start::Tray), true) => (None, None),
-        (None, false) => (Some(app::Start::Panel), None),
-        (Some(app::Start::Tray), false) => (Some(app::Start::Tray), None),
+        (None, false) | (Some(app::Start::Tray), false) => (Some(app::Start::Tray), None),
 
         (Some(app::Start::Panel), true) => (None, Some(app::worker::CMD_PANEL)),
         (Some(app::Start::Region), true) => (None, Some(app::worker::CMD_REGION)),

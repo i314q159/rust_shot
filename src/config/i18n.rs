@@ -11,6 +11,13 @@ pub enum Lang {
 }
 
 impl Lang {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Zh => "zh",
+            Self::En => "en",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Zh => strings::LANGUAGE_ZH,
