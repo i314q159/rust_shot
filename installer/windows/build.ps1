@@ -59,9 +59,9 @@ if (-not $versionMatch.Success) {
 
 $version = $versionMatch.Groups[1].Value
 if ($Gpui) {
-    Write-Host '提示：GPUI 现已是唯一界面，-Gpui 参数不再需要。'
+    Write-Host '提示：-Gpui 参数已不再需要，忽略。'
 }
-Write-Host "RustShot $version (GPUI)"
+Write-Host "RustShot $version"
 
 $cargoArgs = @('build', '--release')
 

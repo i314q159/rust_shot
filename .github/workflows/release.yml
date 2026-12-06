@@ -157,7 +157,7 @@ jobs:
 
           | 文件 | 说明 |
           | --- | --- |
-          | \`${setup_name}\` | Windows 安装包（${setup_md}）：GPUI 界面，装到 \`C:\\Program Files\\RustShot\` |
+          | \`${setup_name}\` | Windows 安装包（${setup_md}），装到 \`C:\\Program Files\\RustShot\` |
           | \`SHA256SUMS.txt\` | 安装包的 SHA-256 |
 
           ## 安装
