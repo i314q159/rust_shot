@@ -1,6 +1,6 @@
 [package]
 name = "rust_shot"
-version = "0.1.12"
+version = "0.2.1"
 edition = "2024"
 description = "RustShot - 轻量级截图 / 标注工具"
 authors = ["RustShot"]
