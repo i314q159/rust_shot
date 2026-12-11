@@ -24,6 +24,12 @@ $iscc = (Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue).Source
 if (-not $iscc) {
     $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
 }
+if (-not (Test-Path -LiteralPath $iscc)) {
+    $iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'
+}
+if (-not (Test-Path -LiteralPath $iscc)) {
+    throw '找不到 Inno Setup 6 的 ISCC.exe。请安装 Inno Setup 6，或把 ISCC.exe 所在目录加入 PATH。'
+}
 
 & $iscc (Join-Path $PSScriptRoot 'rust_shot.iss') "/DMyAppVersion=$version"
 if ($LASTEXITCODE -ne 0) {
