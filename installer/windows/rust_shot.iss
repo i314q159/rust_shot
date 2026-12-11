@@ -77,9 +77,23 @@ Name: "{group}\{cm:UninstallShortcut}"; Filename: "{uninstallexe}"; Comment: "{c
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "{#MyAppArgs}"; Comment: "{cm:AppComment}"; Tasks: desktopicon
 
 [Registry]
-Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
+; 开机自启只写当前用户，和程序面板里的开关共用同一个 Run 值。
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
     ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" {#MyAppArgs} --tray"; \
     Flags: uninsdeletevalue; Tasks: startup
+
+; 旧版本把自启写在 HKLM：升级时迁移到 HKCU，再删掉机器级值，避免同一程序启动两次。
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
+    ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" {#MyAppArgs} --tray"; \
+    Flags: uninsdeletevalue; Check: HasLegacyAutostart
+
+; 重新开启时清掉任务管理器的“禁用”记录，否则 Run 值写了也不会随登录启动。
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; \
+    ValueType: none; ValueName: "{#MyAppName}"; Flags: deletevalue; \
+    Check: ShouldClearAutostartApproval
+
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; \
+    ValueName: "{#MyAppName}"; Flags: deletevalue
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "{#MyAppArgs}"; Description: "{cm:RunNow}"; Flags: nowait postinstall skipifsilent
@@ -105,6 +119,25 @@ english.PathFailedHint=You can add this folder to PATH by hand:
 chinesesimplified.PathFailedHint=可以手动把这个目录加入 PATH：
 
 [Code]
+
+function HasLegacyAutostart: Boolean;
+var
+  Value: String;
+  Approval: AnsiString;
+begin
+  Result := RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Run',
+    '{#MyAppName}', Value);
+  // 在任务管理器里被禁用的旧项（StartupApproved 首字节 03）不再迁移，保持关闭。
+  if Result and RegQueryBinaryValue(HKLM,
+    'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run',
+    '{#MyAppName}', Approval) and (Length(Approval) > 0) then
+    Result := Approval[1] <> #3;
+end;
+
+function ShouldClearAutostartApproval: Boolean;
+begin
+  Result := WizardIsTaskSelected('startup') or HasLegacyAutostart;
+end;
 
 function EnvRoot: Integer;
 begin

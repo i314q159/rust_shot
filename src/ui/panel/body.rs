@@ -99,6 +99,28 @@ impl App {
                         {
                             self.persist();
                         }
+                        if ui
+                            .checkbox(&mut self.auto_start, tr(strings::START_WITH_WINDOWS))
+                            .on_hover_text(tr(strings::START_WITH_WINDOWS_HINT))
+                            .changed()
+                        {
+                            if crate::platform::autostart::set(self.auto_start) {
+                                self.status = tr(if self.auto_start {
+                                    strings::AUTOSTART_ON
+                                } else {
+                                    strings::AUTOSTART_OFF
+                                })
+                                .to_owned();
+                            } else {
+                                self.auto_start = !self.auto_start;
+                                self.status = if crate::platform::autostart::machine_entry() {
+                                    tr(strings::AUTOSTART_NEEDS_ADMIN)
+                                } else {
+                                    tr(strings::AUTOSTART_FAILED)
+                                }
+                                .to_owned();
+                            }
+                        }
 
                         ui.add_space(8.0);
                         egui::Frame::NONE

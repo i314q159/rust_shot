@@ -21,7 +21,7 @@ It lives in the tray after startup—no main window, no Alt+Tab entry, and no se
 
 ### Handy settings
 
-Chinese / English interface, light / dark theme, and an option to follow your system appearance. Save location, whether saving also happens on copy, and other everyday options are all in the panel.
+Chinese / English interface, light / dark theme, and an option to follow your system appearance. Save location, whether saving also happens on copy, whether RustShot starts with Windows, and other everyday options are all in the panel.
 
 ### Always up to date
 

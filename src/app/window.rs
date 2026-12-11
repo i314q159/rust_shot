@@ -3,6 +3,8 @@ use crate::app::files::copy_and_save;
 
 impl App {
     pub(crate) fn show_panel(&mut self, ctx: &egui::Context) {
+        // 用户可能在任务管理器里改过启动项，打开面板时重新对齐一次。
+        self.auto_start = crate::platform::autostart::enabled();
         if let Some(parked) = self.panel_park.take() {
             crate::platform::shell::unpark(panel_title(), parked);
         }

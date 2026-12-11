@@ -129,3 +129,33 @@ pub const DARK_2: Text = Text {
     zh: "深色",
     en: "dark",
 };
+
+pub const START_WITH_WINDOWS: Text = Text {
+    zh: "开机自动启动（常驻托盘）",
+    en: "Start with Windows (tray only)",
+};
+
+pub const START_WITH_WINDOWS_HINT: Text = Text {
+    zh: "登录 Windows 后自动在托盘运行，不弹出主面板。",
+    en: "Run in the tray after you sign in to Windows; the panel is not shown.",
+};
+
+pub const AUTOSTART_ON: Text = Text {
+    zh: "已开启开机启动，登录后常驻托盘",
+    en: "Autostart is on; RustShot will sit in the tray after sign-in",
+};
+
+pub const AUTOSTART_OFF: Text = Text {
+    zh: "已关闭开机启动",
+    en: "Autostart is off",
+};
+
+pub const AUTOSTART_FAILED: Text = Text {
+    zh: "修改开机启动失败，请检查系统权限",
+    en: "Could not change the autostart setting; check system permissions",
+};
+
+pub const AUTOSTART_NEEDS_ADMIN: Text = Text {
+    zh: "旧版开机启动项在系统级注册表里，需要管理员权限才能移除",
+    en: "A legacy machine-wide autostart entry remains; administrator rights are needed to remove it",
+};

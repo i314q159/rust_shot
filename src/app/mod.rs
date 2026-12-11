@@ -81,6 +81,10 @@ pub struct App {
     pub(crate) session: Option<Arc<Mutex<Session>>>,
     pub(crate) save_dir: PathBuf,
     pub(crate) auto_save: bool,
+
+    /// 注册表 Run 项是否存在；不写进 config.toml，避免和系统设置两份真相。
+    pub(crate) auto_start: bool,
+
     pub(crate) status: String,
     pub(crate) tray: Option<tray_icon::TrayIcon>,
     pub(crate) menu: Option<MenuHandles>,
@@ -219,6 +223,7 @@ impl App {
             session: None,
             save_dir: cfg.save_dir,
             auto_save: cfg.auto_save,
+            auto_start: crate::platform::autostart::enabled(),
             theme_pref: cfg.theme,
             auto_update: cfg.auto_update,
             proxy: cfg.proxy.clone(),
