@@ -55,59 +55,44 @@ impl Session {
         let to_p = |p: egui::Pos2| egui::pos2(origin.x + p.x / rx, origin.y + p.y / ry);
         let to_phys = |p: egui::Pos2| egui::pos2((p.x - origin.x) * rx, (p.y - origin.y) * ry);
 
+        if self.sel.is_none()
+            && self.drag == Drag::None
+            && let Some(p) = ctx.input(|i| i.pointer.interact_pos())
+        {
+            let local = to_phys(p);
+            if self.last_probe.is_none_or(|q| (q - local).length() >= 1.0) {
+                self.refresh_probe(local);
+            }
+        }
+
         let dim = egui::Color32::from_black_alpha(64);
         match self.sel {
             Some(sel) => {
                 let r = egui::Rect::from_min_max(to_p(sel.min), to_p(sel.max));
-                let s = screen;
-                if r.top() > s.top() {
-                    painter.rect_filled(
-                        egui::Rect::from_min_max(s.min, egui::pos2(s.right(), r.top())),
-                        0.0,
-                        dim,
-                    );
-                }
-                if r.bottom() < s.bottom() {
-                    painter.rect_filled(
-                        egui::Rect::from_min_max(egui::pos2(s.left(), r.bottom()), s.max),
-                        0.0,
-                        dim,
-                    );
-                }
-                if r.left() > s.left() {
-                    painter.rect_filled(
-                        egui::Rect::from_min_max(
-                            egui::pos2(s.left(), r.top()),
-                            egui::pos2(r.left(), r.bottom()),
-                        ),
-                        0.0,
-                        dim,
-                    );
-                }
-                if r.right() < s.right() {
-                    painter.rect_filled(
-                        egui::Rect::from_min_max(
-                            egui::pos2(r.right(), r.top()),
-                            egui::pos2(s.right(), r.bottom()),
-                        ),
-                        0.0,
-                        dim,
-                    );
-                }
+                self.dim_outside(&painter, screen, r, dim);
             }
-            None => {
-                painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(52));
-                if let Some(h) = self.hover {
-                    let r = egui::Rect::from_min_max(to_p(h.min), to_p(h.max));
+            None => match self.probe {
+                Some(p) => {
+                    let r = egui::Rect::from_min_max(to_p(p.min), to_p(p.max));
+                    self.dim_outside(&painter, screen, r, dim);
                     painter.rect_stroke(
                         r,
                         0.0,
                         egui::Stroke::new(1.5, egui::Color32::from_rgb(70, 160, 255)),
                         egui::StrokeKind::Outside,
                     );
-                    self.size_tag(&painter, r, h.width() as u32, h.height() as u32);
+                    self.size_tag(
+                        &painter,
+                        r,
+                        p.width().round() as u32,
+                        p.height().round() as u32,
+                    );
+                    self.level_tag(&painter, r);
                 }
-            }
+                None => {
+                    painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(52));
+                }
+            },
         }
 
         if let Some(sel) = self.sel {
@@ -273,6 +258,80 @@ impl Session {
         if self.outcome.is_some() || self.cancelled {
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
+    }
+
+    /// 只压暗选区/探测矩形以外的四块区域。
+    fn dim_outside(
+        &self,
+        painter: &egui::Painter,
+        screen: egui::Rect,
+        r: egui::Rect,
+        dim: egui::Color32,
+    ) {
+        let r = r.intersect(screen);
+        if r.top() > screen.top() {
+            painter.rect_filled(
+                egui::Rect::from_min_max(screen.min, egui::pos2(screen.right(), r.top())),
+                0.0,
+                dim,
+            );
+        }
+        if r.bottom() < screen.bottom() {
+            painter.rect_filled(
+                egui::Rect::from_min_max(egui::pos2(screen.left(), r.bottom()), screen.max),
+                0.0,
+                dim,
+            );
+        }
+        if r.left() > screen.left() {
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(screen.left(), r.top()),
+                    egui::pos2(r.left(), r.bottom()),
+                ),
+                0.0,
+                dim,
+            );
+        }
+        if r.right() < screen.right() {
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(r.right(), r.top()),
+                    egui::pos2(screen.right(), r.bottom()),
+                ),
+                0.0,
+                dim,
+            );
+        }
+    }
+
+    /// 探测矩形右上角的层级标记（窗口/元素）。
+    fn level_tag(&self, painter: &egui::Painter, r: egui::Rect) {
+        let galley = painter.layout_no_wrap(
+            self.level.label().to_owned(),
+            egui::FontId::proportional(12.0),
+            crate::theme::text(),
+        );
+        let size = galley.size() + egui::vec2(10.0, 4.0);
+        let mut pos = egui::pos2(r.right() - size.x - 6.0, r.top() + 6.0);
+        if r.height() < size.y + 12.0 {
+            pos.y = r.top() - size.y - 4.0;
+        }
+        if pos.x < r.left() + 4.0 {
+            pos.x = r.left() + 4.0;
+        }
+        if pos.y < 2.0 {
+            pos.y = r.top() + 6.0;
+        }
+        let bg = egui::Rect::from_min_size(pos, size);
+        painter.rect_filled(bg, 4.0, crate::theme::card());
+        painter.rect_stroke(
+            bg,
+            4.0,
+            egui::Stroke::new(1.0, crate::theme::line()),
+            egui::StrokeKind::Outside,
+        );
+        painter.galley(pos + egui::vec2(5.0, 2.0), galley, crate::theme::text());
     }
 
     pub(crate) fn size_tag(&self, painter: &egui::Painter, r: egui::Rect, w: u32, h: u32) {

@@ -8,6 +8,7 @@
 
 - `F1` for area capture; `F2` for full-screen capture with annotation
 - Drag to select a region, or single-click to pick a window
+- The window (or UI element) under the cursor is detected live and highlighted; press `Tab` to switch between window and element detection, and dragging or resizing snaps edges to nearby window borders
 - Move and resize the selection before you confirm it
 - `Enter` or `Ctrl+C` to copy; `Ctrl+S` to save as PNG
 

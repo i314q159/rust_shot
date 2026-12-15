@@ -142,10 +142,10 @@ impl App {
     ) {
         let t0 = std::time::Instant::now();
         let monitor = capture::monitor_at_cursor();
-        let hover = if full_frame {
+        let probe = if full_frame {
             None
         } else {
-            capture::window_rect_at_cursor()
+            capture::probe_at_cursor(crate::capture::Level::Window)
         };
         match capture::capture(monitor) {
             Some(frame) => {
@@ -158,7 +158,7 @@ impl App {
                     monitor,
                     overlay::overlay_title(self.serial),
                     tool,
-                    hover,
+                    probe,
                     full_frame,
                 ))));
                 self.overlay_started = Some(t0);

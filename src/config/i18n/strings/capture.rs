@@ -41,9 +41,19 @@ pub const M: Text = Text { zh: "中", en: "M" };
 
 pub const S: Text = Text { zh: "细", en: "S" };
 
+pub const WINDOW: Text = Text {
+    zh: "窗口",
+    en: "Window",
+};
+
+pub const ELEMENT: Text = Text {
+    zh: "元素",
+    en: "Element",
+};
+
 pub const DRAG_A_REGION_CLICK_A_WINDOW_RIGHT_CLICK_OR_ESC: Text = Text {
-    zh: "拖动鼠标框选区域 · 单击选中窗口 · 右键或 ESC 取消",
-    en: "Drag a region · click a window · right-click or ESC to cancel",
+    zh: "拖动鼠标框选区域 · 单击吸附窗口或元素 · Tab 切换层级 · 右键或 ESC 取消",
+    en: "Drag a region · click to snap a window or element · Tab switches level · right-click or ESC",
 };
 
 pub const CHOOSING_WHERE_TO_SAVE: Text = Text {

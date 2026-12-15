@@ -62,6 +62,12 @@ impl Session {
         match self.drag {
             Drag::Select => {
                 if let Some(a) = self.anchor {
+                    let tol = 3.0 * self.rx.max(self.ry);
+                    let p = if (p.x - a.x).abs() > tol || (p.y - a.y).abs() > tol {
+                        egui::pos2(self.snap_x(p.x), self.snap_y(p.y))
+                    } else {
+                        p
+                    };
                     let r = egui::Rect::from_two_pos(a, p);
                     let r = egui::Rect::from_min_max(
                         egui::pos2(
@@ -79,7 +85,8 @@ impl Session {
             Drag::Move { start, sel0 } => {
                 let d = p - start;
                 let moved = sel0.translate(d);
-                let clamped = clamp_rect_to(moved, bounds);
+                let shift = self.snap_shift(moved);
+                let clamped = clamp_rect_to(moved.translate(shift), bounds);
                 self.sel = Some(clamped);
             }
             Drag::Resize { handle, sel0 } => {
@@ -109,6 +116,18 @@ impl Session {
                     }
                     _ => l = p.x,
                 }
+                if matches!(handle, 0 | 6 | 7) {
+                    l = self.snap_x(l);
+                }
+                if matches!(handle, 2..=4) {
+                    r = self.snap_x(r);
+                }
+                if matches!(handle, 0..=2) {
+                    t = self.snap_y(t);
+                }
+                if matches!(handle, 4..=6) {
+                    b = self.snap_y(b);
+                }
                 let rect = egui::Rect::from_min_max(
                     egui::pos2(
                         l.min(r).clamp(0.0, bounds.width()),
@@ -134,8 +153,10 @@ impl Session {
                     .sel
                     .is_none_or(|s| s.width() <= tol && s.height() <= tol);
                 if clicked {
-                    self.sel = Some(self.hover.unwrap_or_else(|| self.bounds()));
+                    self.sel = Some(self.probe.unwrap_or_else(|| self.bounds()));
                 }
+                // 选区已确定，探测边不再当前有效：留着会让随后的移动/缩放吸回原位。
+                self.probe = None;
             }
             Drag::Draw => self.finish_shape(),
             _ => {}
@@ -162,6 +183,12 @@ impl Session {
         if esc {
             self.cancelled = true;
             return;
+        }
+
+        if self.sel.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Tab)) {
+            self.level = self.level.next();
+            self.last_probe = None;
+            ctx.request_repaint();
         }
 
         let pick = ctx.input(|i| {
