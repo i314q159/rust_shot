@@ -77,26 +77,25 @@ Name: "{group}\{cm:UninstallShortcut}"; Filename: "{uninstallexe}"; Comment: "{c
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "{#MyAppArgs}"; Comment: "{cm:AppComment}"; Tasks: desktopicon
 
 [Registry]
-; 开机自启只写当前用户，和程序面板里的开关共用同一个 Run 值。
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
-    ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" {#MyAppArgs} --tray"; \
-    Flags: uninsdeletevalue; Tasks: startup
-
-; 旧版本把自启写在 HKLM：升级时迁移到 HKCU，再删掉机器级值，避免同一程序启动两次。
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
-    ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" {#MyAppArgs} --tray"; \
-    Flags: uninsdeletevalue; Check: HasLegacyAutostart
-
-; 重新开启时清掉任务管理器的“禁用”记录，否则 Run 值写了也不会随登录启动。
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; \
-    ValueType: none; ValueName: "{#MyAppName}"; Flags: deletevalue; \
-    Check: ShouldClearAutostartApproval
-
+; 自启值一律由程序以“原用户”身份写 HKCU（见下面 [Run] 的 --autostart-on）：
+; 提权安装进程的 HKCU 可能属于另一个管理员，写进去对实际用户无效（Inno 的 UsedUserAreasWarning）。
+; 这里只清理旧版本写在 HKLM 的机器级残留，避免登录时启动两份。
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; \
     ValueName: "{#MyAppName}"; Flags: deletevalue
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; \
+    ValueType: none; ValueName: "{#MyAppName}"; Flags: deletevalue
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Parameters: "{#MyAppArgs}"; Description: "{cm:RunNow}"; Flags: nowait postinstall skipifsilent
+; 提权进程写不到普通用户的 HKCU：交给程序自己以原用户身份写 Run 值并清除任务管理器的“已禁用”记录。
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--autostart-on"; \
+    Flags: runhidden runasoriginaluser; Check: ShouldEnableAutostart
+Filename: "{app}\{#MyAppExeName}"; Parameters: "{#MyAppArgs}"; Description: "{cm:RunNow}"; \
+    Flags: nowait postinstall skipifsilent runasoriginaluser
+
+[UninstallRun]
+; 卸载时同样由程序清掉自启值；提权卸载器访问不到别的账户的 HKCU，那种边角情况只会留下一个指向已删 exe 的值。
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--autostart-off"; \
+    Flags: runhidden skipifdoesntexist; RunOnceId: "RemoveAutostart"
 
 [CustomMessages]
 english.TasksGroup=Additional tasks:
@@ -120,7 +119,11 @@ chinesesimplified.PathFailedHint=可以手动把这个目录加入 PATH：
 
 [Code]
 
-function HasLegacyAutostart: Boolean;
+var
+  LegacyAutostart: Boolean;
+
+// 旧版本把自启写在 HKLM。必须在 [Registry] 删掉它之前读出来，供 [Run] 的 Check 使用。
+function QueryLegacyAutostart: Boolean;
 var
   Value: String;
   Approval: AnsiString;
@@ -134,9 +137,10 @@ begin
     Result := Approval[1] <> #3;
 end;
 
-function ShouldClearAutostartApproval: Boolean;
+// Check 表达式里只能调函数，不能直接引用变量。
+function ShouldEnableAutostart: Boolean;
 begin
-  Result := WizardIsTaskSelected('startup') or HasLegacyAutostart;
+  Result := WizardIsTaskSelected('startup') or LegacyAutostart;
 end;
 
 function EnvRoot: Integer;
@@ -205,6 +209,8 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then
+    LegacyAutostart := QueryLegacyAutostart;
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then
     AddToPath(ExpandConstant('{app}'));
 end;

@@ -22,6 +22,17 @@ fn main() {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
 
+    // 安装器/卸载器是提权进程，写 HKCU 会落到错误的账户；由它们以“原用户”身份调用这两个开关，
+    // 真正的 Run 值始终由本进程按当前用户写入（见 installer/windows/rust_shot.iss）。
+    if args
+        .iter()
+        .any(|a| a == "--autostart-on" || a == "--autostart-off")
+    {
+        let enable = args.iter().any(|a| a == "--autostart-on");
+        platform::autostart::set(enable);
+        return;
+    }
+
     if let Some(pos) = args.iter().position(|a| a == "--apply-update") {
         let pid = args
             .get(pos + 1)
