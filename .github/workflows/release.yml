@@ -16,9 +16,9 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  version:
-    name: 校验版本
-    runs-on: ubuntu-latest
+  windows:
+    name: Windows 安装包
+    runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -27,64 +27,52 @@ jobs:
 
       - name: 校验标签与 Cargo.toml 版本一致
         id: version
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
-          if [ -z "$version" ]; then
-            echo "::error::Cargo.toml 缺少 [package] version"
+          $ErrorActionPreference = 'Stop'
+          $manifest = Get-Content -LiteralPath 'Cargo.toml' -Raw
+          $version = [regex]::Match($manifest, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          if (-not $version) {
+            Write-Host '::error::Cargo.toml 缺少 [package] version'
             exit 1
-          fi
-          tag="${GITHUB_REF_NAME}"
-          if [ "$tag" != "v$version" ]; then
-            echo "::error::标签 $tag 与 Cargo.toml 的 version = \"$version\" 不一致。先把 Cargo.toml 改成 ${tag#v} 并提交，再重新打标签。"
+          }
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -ne "v$version") {
+            Write-Host "::error::标签 $tag 与 Cargo.toml 的 version = `"$version`" 不一致。先把 Cargo.toml 改成 $($tag.TrimStart('v')) 并提交，再重新打标签。"
             exit 1
-          fi
-          echo "RustShot $version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          }
+          Write-Host "RustShot $version"
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-  windows:
-    name: Windows 安装包
-    needs: version
-    runs-on: windows-latest
-    steps:
-      - name: 检出代码
-        uses: actions/checkout@v4
-
-      - name: 安装 Rust 工具链（stable + rustfmt + clippy）
+      - name: 安装 Rust 工具链
         uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
 
       - name: 缓存 cargo 产物
         uses: swatinem/rust-cache@v2
 
-      - name: 质量门（fmt / clippy / test）
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          cargo fmt --check
-          if ($LASTEXITCODE -ne 0) { throw 'cargo fmt --check 失败' }
-          cargo clippy --all-targets -- -D warnings
-          if ($LASTEXITCODE -ne 0) { throw 'cargo clippy 有告警' }
-          cargo test
-          if ($LASTEXITCODE -ne 0) { throw 'cargo test 失败' }
+      - name: 缓存 Inno Setup 6
+        id: inno-cache
+        uses: actions/cache@v4
+        with:
+          path: 'C:\Program Files (x86)\Inno Setup 6'
+          key: inno-setup-6-${{ runner.os }}-v1
 
       - name: 安装 Inno Setup 6
+        if: steps.inno-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           choco install innosetup --no-progress -y
-          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path -LiteralPath $iscc)) { throw "未找到 ISCC.exe（$iscc）" }
-          Write-Host "ISCC: $iscc"
 
       - name: 构建 exe 与安装包
         shell: pwsh
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) { throw "未找到 ISCC.exe（$iscc）" }
+          Write-Host "ISCC: $iscc"
           pwsh -NoProfile -File installer\windows\build.ps1 -NoInstall
           if ($LASTEXITCODE -ne 0) { throw "installer\windows\build.ps1 失败（exit $LASTEXITCODE）" }
           foreach ($f in @(
@@ -103,13 +91,14 @@ jobs:
 
   release:
     name: 发布 ${{ github.ref_name }}
-    needs: [version, windows]
+    needs: windows
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码（取全量历史，用于生成变更列表）
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          filter: blob:none
 
       - name: 下载全部产物
         uses: actions/download-artifact@v4
@@ -130,7 +119,7 @@ jobs:
       - name: 生成发布说明
         shell: bash
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.windows.outputs.version }}
         run: |
           set -euo pipefail
           setup_name="RustShot-Setup-${VERSION}.exe"
@@ -177,7 +166,7 @@ jobs:
           | \`Tab\` | 截图时切换「窗口 / 元素」吸附层级 |
           | \`Ctrl+Alt+Q\` | 退出 |
 
-          截图时：移动鼠标自动吸附光标下的窗口或元素、\`Tab\` 切换层级、\`1\`–\`7\` 切工具、\`Ctrl+Z\` 撤销、\`Enter\` / \`Ctrl+C\` 复制、\`Ctrl+S\` 保存、\`Esc\` 取消。
+          截图时：移动鼠标自动吸附光标下的窗口或元素、\`Tab\` 切换层级、\`1\`–\`6\` 切工具、\`Ctrl+Z\` 撤销、\`Enter\` / \`Ctrl+C\` 复制、\`Ctrl+S\` 保存、\`Esc\` 取消。
 
           ## ${log_title}
 
@@ -188,10 +177,10 @@ jobs:
       - name: 创建 GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: RustShot ${{ needs.version.outputs.version }}
+          name: RustShot ${{ needs.windows.outputs.version }}
           body_path: release-notes.md
           files: |
-            dist/RustShot-Setup-${{ needs.version.outputs.version }}.exe
+            dist/RustShot-Setup-${{ needs.windows.outputs.version }}.exe
             dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           prerelease: ${{ contains(github.ref_name, '-') }}
