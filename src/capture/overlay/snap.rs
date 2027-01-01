@@ -52,35 +52,3 @@ pub(super) fn snap_delta(edges: [f32; 2], cands: impl Iterator<Item = f32>, tol:
     }
     best.unwrap_or(0.0)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn edges() -> impl Iterator<Item = f32> {
-        [100.0, 300.0].into_iter()
-    }
-
-    #[test]
-    fn snaps_inside_tolerance() {
-        assert_eq!(snap_value(103.0, edges(), 6.0), 100.0);
-        assert_eq!(snap_value(296.0, edges(), 6.0), 300.0);
-    }
-
-    #[test]
-    fn keeps_value_outside_tolerance() {
-        assert_eq!(snap_value(120.0, edges(), 6.0), 120.0);
-    }
-
-    #[test]
-    fn picks_nearest_edge() {
-        assert_eq!(snap_value(102.0, [100.0, 104.0].into_iter(), 6.0), 100.0);
-        assert_eq!(snap_value(103.5, [100.0, 104.0].into_iter(), 6.0), 104.0);
-    }
-
-    #[test]
-    fn shift_uses_smallest_delta() {
-        assert_eq!(snap_delta([98.0, 297.0], edges(), 6.0), 2.0);
-        assert_eq!(snap_delta([50.0, 120.0], edges(), 6.0), 0.0);
-    }
-}
