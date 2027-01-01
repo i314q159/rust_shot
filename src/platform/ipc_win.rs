@@ -13,7 +13,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, HWND_MESSAGE, MSG,
     PostMessageW, RegisterClassW, RegisterWindowMessageW, TranslateMessage, WINDOW_STYLE,
-    WM_HOTKEY, WNDCLASSW, WS_POPUP,
+    WM_HOTKEY, WM_SETTINGCHANGE, WNDCLASSW, WS_POPUP,
 };
 use windows::core::PCWSTR;
 
@@ -51,7 +51,11 @@ fn cmd_message() -> u32 {
 
 fn registration_message() -> u32 {
     let name = wide("RustShotCommand");
-    unsafe { RegisterWindowMessageW(PCWSTR(name.as_ptr())) }
+    let msg = unsafe { RegisterWindowMessageW(PCWSTR(name.as_ptr())) };
+    if msg == 0 {
+        log("RegisterWindowMessageW failed; commands to a running instance will not be delivered");
+    }
+    msg
 }
 
 fn worker_thread(ready: std::sync::mpsc::Sender<isize>) {
@@ -188,7 +192,6 @@ unsafe extern "system" fn theme_wndproc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    const WM_SETTINGCHANGE: u32 = 0x001A;
     if msg == WM_SETTINGCHANGE {
         emit(WorkerEvent::ThemeChanged);
         return LRESULT(0);

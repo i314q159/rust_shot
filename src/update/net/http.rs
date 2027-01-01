@@ -5,9 +5,9 @@ use std::path::Path;
 use crate::config::i18n::{strings, tr, tr1};
 use windows::Win32::Networking::WinHttp::{
     WINHTTP_FLAG_SECURE, WINHTTP_OPTION_URL, WINHTTP_QUERY_CONTENT_LENGTH,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpConnect, WinHttpOpenRequest,
-    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
-    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect,
+    WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpQueryOption,
+    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
 };
 use windows::core::PCWSTR;
 
@@ -30,6 +30,8 @@ pub(crate) fn header_u64(request: *mut c_void, query: u32) -> u64 {
     if ok.is_err() { 0 } else { value as u64 }
 }
 
+/// WinHTTP 的连接句柄和请求句柄都由 `WinHttpCloseHandle` 释放，会话句柄见
+/// `crate::config::proxy::Session`。析构顺序是逆声明序：请求 -> 连接 -> 会话。
 pub(crate) struct Handle(pub(crate) *mut c_void);
 
 impl Handle {
@@ -38,6 +40,14 @@ impl Handle {
             Err(what.to_owned())
         } else {
             Ok(Self(raw))
+        }
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            let _ = unsafe { WinHttpCloseHandle(self.0) };
         }
     }
 }
