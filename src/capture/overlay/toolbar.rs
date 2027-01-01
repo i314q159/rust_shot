@@ -111,16 +111,6 @@ fn draw_tool_icon(painter: &egui::Painter, rect: egui::Rect, tool: Tool, color: 
                 }
             }
         }
-        Tool::Number => {
-            painter.circle_stroke(c, 7.0, stroke);
-            painter.text(
-                c + egui::vec2(0.0, 0.3),
-                egui::Align2::CENTER_CENTER,
-                "1",
-                egui::FontId::proportional(10.5),
-                color,
-            );
-        }
     }
 }
 

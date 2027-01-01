@@ -224,8 +224,8 @@ pub const TIPS: [Text; 5] = [
         en: "After starting: drag a region · click a window",
     },
     Text {
-        zh: "标注：矩形 / 箭头 / 画笔 / 文字 / 马赛克 / 序号",
-        en: "Tools: rect / arrow / pen / text / mosaic / number",
+        zh: "标注：矩形 / 箭头 / 画笔 / 文字 / 马赛克",
+        en: "Tools: rect / arrow / pen / text / mosaic",
     },
     Text {
         zh: "复制：Enter / Ctrl+C · 另存：Ctrl+S",

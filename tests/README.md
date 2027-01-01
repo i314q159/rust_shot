@@ -55,7 +55,7 @@ uv run python tests\capture\capture.py
 | `app/app.py` | `--tray` 不弹窗、`--panel` 转发给运行中实例、关窗后隐藏到托盘 |
 | `app/files.py` | `auto_save = false` 时只进剪贴板不落盘、`auto_save = true` 时落盘 |
 | `capture/capture.py` | 区域截图 500×400 + 剪贴板、全屏截图、Esc 不落盘、标注后像素变化 |
-| `capture/overlay.py` | Ctrl+Z 撤销、箭头 / 画笔 / 序号、马赛克、文字框打开与 Esc 丢弃 |
+| `capture/overlay.py` | Ctrl+Z 撤销、箭头 / 画笔、马赛克、文字框打开与 Esc 丢弃 |
 | `config/config.py` | `config.toml` 的 save_dir 生效、首次运行自动生成配置、旧 `config.txt` 不再迁移 |
 | `config/i18n.py` | `--help` 弹窗随 `lang` 切中英文 |
 | `platform/platform.py` | 日志写在 `%LOCALAPPDATA%\RustShot`、单实例互斥 |

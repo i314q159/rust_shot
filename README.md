@@ -14,7 +14,7 @@
 
 ### Just-right annotations
 
-Seven built-in tools: Select, Rectangle, Arrow, Pen, Text, Mosaic, and Auto Number, with three line widths, six colors, and step-by-step undo. Write text directly onto the image, and mosaics are baked into the exported content—so names, phone numbers, and other sensitive details stay hidden before you hit send.
+Six built-in tools: Select, Rectangle, Arrow, Pen, Text, and Mosaic, with three line widths, six colors, and step-by-step undo. Write text directly onto the image, and mosaics are baked into the exported content—so names, phone numbers, and other sensitive details stay hidden before you hit send.
 
 ### Stays out of your way
 
@@ -30,7 +30,7 @@ Check for new versions and open the releases page from within the app. The insta
 
 ## Use cases
 
-- **Bug reports**: Circle the error and number the reproduction steps.
+- **Bug reports**: Circle the error and arrow to the offending detail.
 - **Review walkthroughs**: Use arrows and text to tie a conclusion to the exact data.
 - **Privacy cleanup**: Mosaic names, phone numbers, and internal addresses before sharing.
 - **Docs and tutorials**: Save a series of images without overwriting files with the same name.
@@ -38,7 +38,7 @@ Check for new versions and open the releases page from within the app. The insta
 ## Three steps to share
 
 1. Press `F1` and drag over the area you want.
-2. Press `1`–`7` to switch tools and add annotations.
+2. Press `1`–`6` to switch tools and add annotations.
 3. Press `Enter` to copy, or `Ctrl+S` to save.
 
 ## Download

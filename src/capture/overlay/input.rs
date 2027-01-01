@@ -30,10 +30,6 @@ impl Session {
                         self.start_text((p.x, p.y));
                         self.drag = Drag::None;
                     }
-                    Tool::Number => {
-                        self.push_number((p.x, p.y));
-                        self.drag = Drag::None;
-                    }
                     _ => self.start_shape((p.x, p.y)),
                 }
                 return;
@@ -199,7 +195,6 @@ impl Session {
                 i.key_pressed(egui::Key::Num4),
                 i.key_pressed(egui::Key::Num5),
                 i.key_pressed(egui::Key::Num6),
-                i.key_pressed(egui::Key::Num7),
             ]
         });
         if let Some(idx) = pick.iter().position(|p| *p) {

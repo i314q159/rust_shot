@@ -150,15 +150,4 @@ impl Session {
             self.shapes.pop();
         }
     }
-
-    pub(crate) fn push_number(&mut self, p: Px) {
-        self.counter += 1;
-        let r = (self.width * 5.0).clamp(12.0, 22.0);
-        self.shapes.push(Shape::Number {
-            center: p,
-            n: self.counter,
-            color: self.color,
-            r,
-        });
-    }
 }

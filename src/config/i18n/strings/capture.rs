@@ -30,11 +30,6 @@ pub const MOSAIC: Text = Text {
     en: "Mosaic",
 };
 
-pub const NUMBER: Text = Text {
-    zh: "序号",
-    en: "Number",
-};
-
 pub const L: Text = Text { zh: "粗", en: "L" };
 
 pub const M: Text = Text { zh: "中", en: "M" };

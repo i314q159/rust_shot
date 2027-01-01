@@ -185,46 +185,6 @@ pub fn render(frame: &Frame, sel: PhysRect, shapes: &[Shape]) -> image::RgbaImag
                     (w as f32 - (pos.0 - offset.0)).max(8.0),
                 );
             }
-            Shape::Number {
-                center,
-                n,
-                color,
-                r,
-            } => {
-                let mut pb = tiny_skia::PathBuilder::new();
-                pb.push_circle(center.0 - offset.0, center.1 - offset.1, *r);
-                if let Some(path) = pb.finish() {
-                    let mut paint = tiny_skia::Paint::default();
-                    paint.set_color(sk_color(*color));
-                    paint.anti_alias = true;
-                    layer.fill_path(
-                        &path,
-                        &paint,
-                        tiny_skia::FillRule::Winding,
-                        tiny_skia::Transform::identity(),
-                        None,
-                    );
-                    drawn = true;
-                }
-                flush(&mut layer, &mut base, drawn);
-                drawn = false;
-                let label = n.to_string();
-                let size = r * 1.35;
-                let (tw, th) = text_size(&label, size);
-                draw_text(
-                    &mut base,
-                    w,
-                    h,
-                    (
-                        center.0 - offset.0 - tw * 0.5,
-                        center.1 - offset.1 - th * 0.5,
-                    ),
-                    &label,
-                    badge_text_color(*color),
-                    size,
-                    size * 3.0,
-                );
-            }
         }
     }
     flush(&mut layer, &mut base, drawn);
@@ -301,15 +261,4 @@ fn draw_text(
             }
         }
     }
-}
-
-pub fn text_size(text: &str, size: f32) -> (f32, f32) {
-    let Some(font) = crate::config::fonts::raster() else {
-        return (0.0, 0.0);
-    };
-    let mut width: f32 = 0.0;
-    for ch in text.chars() {
-        width += font.metrics(ch, size).advance_width;
-    }
-    (width, font.metrics('0', size).height as f32)
 }

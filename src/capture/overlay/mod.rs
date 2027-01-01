@@ -29,7 +29,6 @@ pub enum Tool {
     Pen,
     Text,
     Mosaic,
-    Number,
 }
 
 impl Tool {
@@ -41,10 +40,9 @@ impl Tool {
             Tool::Pen => tr(strings::PEN),
             Tool::Text => tr(strings::TEXT),
             Tool::Mosaic => tr(strings::MOSAIC),
-            Tool::Number => tr(strings::NUMBER),
         }
     }
-    pub fn all() -> [Tool; 7] {
+    pub fn all() -> [Tool; 6] {
         [
             Tool::Select,
             Tool::Rect,
@@ -52,7 +50,6 @@ impl Tool {
             Tool::Pen,
             Tool::Text,
             Tool::Mosaic,
-            Tool::Number,
         ]
     }
 }
@@ -99,7 +96,6 @@ pub struct Session {
     drag: Drag,
     text_idx: Option<usize>,
     text_focus_done: bool,
-    counter: u32,
     probe: Option<egui::Rect>,
     level: Level,
     last_probe: Option<egui::Pos2>,
@@ -205,7 +201,6 @@ impl Session {
             drag: Drag::None,
             text_idx: None,
             text_focus_done: false,
-            counter: 0,
             probe,
             level: Level::Window,
             last_probe: None,

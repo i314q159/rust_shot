@@ -57,20 +57,5 @@ pub fn paint(painter: &egui::Painter, shape: &Shape, rx: f32, ry: f32, origin: e
                 *color,
             );
         }
-        Shape::Number {
-            center,
-            n,
-            color,
-            r,
-        } => {
-            painter.circle_filled(tp(*center), s(*r), *color);
-            painter.text(
-                tp(*center),
-                egui::Align2::CENTER_CENTER,
-                n.to_string(),
-                egui::FontId::proportional(1.35 * s(*r)),
-                badge_text_color(*color),
-            );
-        }
     }
 }

@@ -31,12 +31,6 @@ pub enum Shape {
         color: Col,
         size: f32,
     },
-    Number {
-        center: Px,
-        n: u32,
-        color: Col,
-        r: f32,
-    },
 }
 
 fn arrow_parts(a: Px, b: Px, w: f32) -> (Px, Px, [Px; 3]) {
@@ -57,15 +51,6 @@ fn arrow_parts(a: Px, b: Px, w: f32) -> (Px, Px, [Px; 3]) {
     ];
     let line_end = (b.0 - ux * head_len * 0.72, b.1 - uy * head_len * 0.72);
     (line_end, base, tri)
-}
-
-pub fn badge_text_color(c: Col) -> Col {
-    let lum = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
-    if lum > 150.0 {
-        egui::Color32::from_rgb(24, 24, 26)
-    } else {
-        egui::Color32::WHITE
-    }
 }
 
 fn sk_color(c: Col) -> tiny_skia::Color {

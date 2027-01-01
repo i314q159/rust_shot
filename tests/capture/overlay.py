@@ -82,14 +82,12 @@ def tools() -> bool:
             ("drag", (360, 260, 700, 340)),
             ("key", "4"),
             ("drag", (360, 380, 620, 520)),
-            ("key", "7"),
-            ("click", (520, 450)),
         ]
     )
     if clean is None or marked is None:
-        return lib.report("arrow + pen + number", False, "no png")
+        return lib.report("arrow + pen", False, "no png")
     delta = changed(clean, marked)
-    return lib.report("arrow + pen + number change pixels", delta > 0.01, f"delta={delta:.4f}")
+    return lib.report("arrow + pen change pixels", delta > 0.01, f"delta={delta:.4f}")
 
 
 def mosaic() -> bool:
